@@ -29,6 +29,12 @@ Choose a unique name for new work. Starting a stopped name resumes its disk. For
 
 Use official exec for ordinary work. Keep files under /workspace. Each shell starts fresh. /root and /tmp are temporary. For public GitHub repositories clone inside the VM over HTTPS and record the commit. Services require restarting after reboot. See [commands](references/commands.md) for imports, exports, preview, attach and snapshots. Use preview only on request.
 
+## Fixed browser jobs
+
+For the ten-action benchmark or the Example Domain smoke test, use the [browser job runner](references/browser-jobs.md). Give a separate worker the canonical project, actual role IDs and models, target, mode, timeout and requested artifacts. The worker owns the VM and calls the runner once. Read its completion summary and verified artifact paths. If a worker is unavailable, report `worker_unavailable` and obtain an explicit decision before using the single-agent mode. Ordinary project work continues to use the commands above.
+
+Choose `branch` for a new task from a verified same-project browser snapshot, `resume` for the same saved work or `cold` for a new base without a template. A new template retains both a clean builder and its named snapshot, so allow two free slots. Keep disks on failure and use the returned job ID to inspect save status.
+
 ## Finish a round
 
 1. Export requested results and verify returned hashes. Report any failed transfers separately.

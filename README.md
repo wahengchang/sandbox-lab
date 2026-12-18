@@ -44,6 +44,12 @@ From a writable project directory, ask your agent:
 
 See the [walkthrough](examples/two-rounds.md) and [command reference](references/commands.md).
 
+## Start a browser task faster
+
+An optional browser recipe installs pinned Chromium, Open Sans, FFmpeg and NSS tools in the VM. A clean, project-local snapshot can start a fresh browser environment for each job. On an 8 GiB M2 Mac, the median time from runner receipt to the first verified click was **8.80–9.14 s** across five fresh branches and **92.24–92.66 s** across three on-demand installs. The two template builds took 117–124 s each. Each local job exported two screenshots and a short clip and then saved and stopped its VM.
+
+The browser runner supports a fixed ten-click local page and a separate Example Domain smoke test. Give one worker ownership of the VM and let its process wait for completion. See the [browser job instructions](references/browser-jobs.md), [measured results and limits](docs/validation/07-browser.md) and [agent and snapshot comparison](docs/browser-strategy.md).
+
 ## Update
 
 ```sh
