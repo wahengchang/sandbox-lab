@@ -150,6 +150,7 @@ async function start() {
       if (request.mode === 'resume' || request.mode === 'branch') {
         assert(
           candidate &&
+            candidate.state === 'stopped' &&
             candidate.id === request.expected?.id &&
             candidate.hash === request.expected.hash,
           'Browser start precondition',
@@ -171,7 +172,7 @@ async function start() {
       it = add(s, name)
       if (baseName) {
         const snap = item(s, baseName)
-        assert(snap.kind === 'snapshot')
+        assert(snap.kind === 'snapshot' && snap.state === 'stopped', 'Snapshot is unavailable')
         base = verified(db, snap)
         it.base = snap.id
       }

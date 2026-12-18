@@ -3,9 +3,10 @@ import path from 'node:path'
 import net from 'node:net'
 import { fork } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { recover, unused } from './recovery.mjs'
+import { removeEnvironment } from './cleanup.mjs'
+import { recover } from './recovery.mjs'
 import { project, store, item, add, verified } from './store.mjs'
-import { failure, doctor, guard } from './common.mjs'
+import { failure, doctor } from './common.mjs'
 import { scan } from './workspace.mjs'
 const [op, name, ...args] = process.argv.slice(2),
   p = project()
@@ -20,12 +21,13 @@ async function main() {
     const items = db?.load().items || []
     return {
       remaining: 5 - items.length,
-      items: items.map((i) => ({
+      items: items.map(({ deletion, ...i }) => ({
         ...i,
         bytes: [
           i.disk,
           i.working,
           ...[...(i.history || []), ...(i.rescued || [])].map((v) => v.disk),
+          ...(deletion?.files.map((_, index) => 'tmp/delete-' + deletion.token + '/' + index + '.qcow2') || []),
         ]
           .filter(Boolean)
           .reduce(
@@ -55,34 +57,24 @@ async function main() {
   }
   assert(db, 'No managed workspace')
   if (op === 'recover') return recover(db, name, args[0])
-  if (op === 'snapshot' || op === 'delete')
+  if (op === 'delete') return removeEnvironment(db, name, args[0])
+  if (op === 'snapshot')
     return db.change((s) => {
       const it = item(s, name)
       assert(it.state === 'stopped', 'Must be stopped')
-      if (op === 'snapshot') {
-        assert(it.kind === 'environment')
-        if (args.length > 1)
-          assert(it.id === args[1] && it.hash === args[2], 'Snapshot source changed')
-        const snap = add(s, args[0], 'snapshot')
-        snap.disk = 'checkpoints/' + snap.id + '.qcow2'
-        fs.copyFileSync(
-          verified(db, it),
-          db.dir + '/' + snap.disk,
-          fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE,
-        )
-        snap.hash = it.hash
-        verified(db, snap)
-        return snap
-      }
-      assert(args[0] === it.id, 'Explicit deletion requires ID from list')
-      const refs = s.items.filter((x) => x.base === it.id)
-      assert(!refs.length, 'Referenced by ' + refs.map((x) => x.name))
-      const files = [it, ...(it.history || []), ...(it.rescued || [])]
-        .filter((x) => x.disk)
-        .map((x) => verified(db, x))
-      for (const f of files) unused(f)
-      s.items.splice(s.items.indexOf(it), 1)
-      return { removed: it.id, files }
+      assert(it.kind === 'environment')
+      if (args.length > 1)
+        assert(it.id === args[1] && it.hash === args[2], 'Snapshot source changed')
+      const snap = add(s, args[0], 'snapshot')
+      snap.disk = 'checkpoints/' + snap.id + '.qcow2'
+      fs.copyFileSync(
+        verified(db, it),
+        db.dir + '/' + snap.disk,
+        fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE,
+      )
+      snap.hash = it.hash
+      verified(db, snap)
+      return snap
     })
   const it = item(db.load(), name)
   assert(it.state === 'running', 'Session unavailable. Check list and recover if needed.')
@@ -107,16 +99,5 @@ async function main() {
   })
 }
 main()
-  .then((result) => {
-    if (op === 'delete') {
-      const before = result.files.reduce((n, f) => n + fs.statSync(f).blocks * 512, 0)
-      for (const f of result.files) {
-        guard()
-        fs.unlinkSync(f)
-      }
-      result.removedBytes = before
-      store(p).log({ op, ...result })
-    }
-    console.log(JSON.stringify({ project: p, op, ok: true, ...result }))
-  })
+  .then((result) => console.log(JSON.stringify({ project: p, op, ok: true, ...result })))
   .catch(failure)

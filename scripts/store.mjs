@@ -20,8 +20,8 @@ export function store(p, init = false) {
   const dirs = ['environments', 'checkpoints', 'artifacts', 'logs', 'tmp']
   const sign = (s) =>
     createHmac('sha256', fs.readFileSync(key)).update(JSON.stringify(s)).digest('hex')
-  function write(s) {
-    guard()
+  function write(s, checkStorage = guard) {
+    checkStorage()
     validate()
     atomic(file, { ...s, mac: sign(s) })
   }
@@ -77,21 +77,33 @@ export function store(p, init = false) {
     assert(s.project === p && sign(s) === mac, 'Untrusted project index')
     return s
   }
-  function change(fn) {
-    guard()
+  function withIndex(fn, checkStorage = guard, owner) {
+    checkStorage()
     const lock = dir + '/index.lock'
     fs.mkdirSync(lock)
+    const created = fs.lstatSync(lock)
+    const receipt = lock + '/owner.json'
     try {
-      const s = load(),
-        r = fn(s)
-      write(s)
-      return r
+      if (owner) fs.writeFileSync(receipt, JSON.stringify(owner), { flag: 'wx', mode: 0o600 })
+      const s = load()
+      return fn(s, () => write(s, checkStorage))
     } finally {
-      fs.rmdirSync(lock)
+      const current = fs.lstatSync(lock, { throwIfNoEntry: false })
+      if (current?.isDirectory() && current.dev === created.dev && current.ino === created.ino) {
+        if (owner && fs.existsSync(receipt)) fs.unlinkSync(receipt)
+        fs.rmdirSync(lock)
+      }
     }
   }
-  function log(data) {
-    guard()
+  function change(fn) {
+    return withIndex((s, commit) => {
+      const result = fn(s)
+      commit()
+      return result
+    })
+  }
+  function log(data, checkStorage = guard) {
+    checkStorage()
     validate()
     atomic(dir + '/logs/' + Date.now() + '-' + randomUUID() + '.json', { at: new Date(), ...data })
   }
@@ -105,7 +117,7 @@ export function store(p, init = false) {
     )
     return f
   }
-  return { dir, load, change, disk, log }
+  return { dir, load, change, disk, log, withIndex }
 }
 export function item(s, name) {
   const it = s.items.find((x) => x.name === name)

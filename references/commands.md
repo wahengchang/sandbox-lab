@@ -17,7 +17,7 @@ Set LAB to the absolute path of scripts/environment.mjs and run from the project
 | snapshot STOPPED_NAME BASE | Keep a named copy |
 | start NEW_NAME BASE | Branch from a snapshot |
 | recover NAME ID | Rescue a stopped manager's disk after identity checks |
-| delete NAME ID | Remove a stopped, unreferenced entry and its disk history |
+| delete NAME ID | Remove a stopped, unreferenced entry and its disk history, or resume its recorded deletion |
 
 Use the exact scan token for an explicitly selected source. Show the list and exclusions first. Do not import secrets or resolve links to bypass a rejection. Filters cannot identify every credential. Archive directories inside the VM before export. Leave untrusted archives unopened on the host.
 
