@@ -1,4 +1,4 @@
-import fs from 'node:fs'
+import {budget} from './engine.mjs'
 import assert from 'node:assert/strict'
 import net from 'node:net'
 import {randomUUID} from 'node:crypto'
@@ -18,11 +18,13 @@ function clients(){
   return clients.size
 }
 async function revoke(){
-  await preview?.close();preview=null;until=0
+  if(preview){await preview.close();vm.ingressAccess=null}
+  preview=null;until=0
 }
 async function finish(reason){
   assert(!clients(),'CLI still connected')
   closing=true;clearInterval(timer)
+  vm.sessionIpc.server.close()
   const it=update({state:'saving',pending:'environments/'+randomUUID()+'.qcow2'})
   await revoke()
   const dest=db.dir+'/'+it.pending
@@ -31,9 +33,10 @@ async function finish(reason){
   const history=it.history||[]
   if(it.disk)history.push({disk:it.disk,hash:it.hash})
   const result=update({history,state:'stopped',disk:it.pending,hash:digest,working:null,pending:null,session:null,socket:null,runner:null,reason})
-  db.log(result)
   server.close()
   release()
+  registered=false;release=null
+  db.log(result)
   return result
 }
 async function fail(e){
@@ -75,13 +78,15 @@ async function handle({op,id,args}){
 async function start(){
   process.umask(0o077)
   r=doctor();db=store(p);release=acquire()
+  budget(r.config.cache,p)
   const working='environments/'+randomUUID()+'.qcow2'
   let base
   db.change(s=>{
     let it=s.items.find(x=>x.name===name)
     if(it){
       assert(!baseName&&it.kind==='environment'&&it.state==='stopped','Cannot start in this state')
-      base=verified(db,it)
+      if(it.disk)base=verified(db,it)
+      else if(it.base)base=verified(db,s.items.find(x=>x.id===it.base))
     }else{
       it=add(s,name)
       if(baseName){
@@ -90,11 +95,16 @@ async function start(){
         base=verified(db,snap);it.base=snap.id
       }
     }
-    Object.assign(it,{working,state:'starting',manager:process.pid,socket})
+    Object.assign(it,{working,state:'starting',manager:process.pid,owner:release.token,socket})
   })
   registered=true
   vm=await boot(r,db.dir+'/'+working,base);pid=vm.getHostPid()
   clients()
+  // This adapter is specific to the pinned SDK. Observe short commands between ticks.
+  vm.sessionIpc.server.on('connection',client=>{
+    last=Date.now()
+    client.once('close',()=>{last=Date.now()})
+  })
   server=net.createServer(conn=>{
     let line=''
     conn.setEncoding('utf8')
@@ -103,6 +113,7 @@ async function start(){
       line+=b
       if(!line.includes('\n'))return
       conn.off('data',receive)
+      if(closing||busy){conn.end(JSON.stringify({error:'Busy or saving'}));return}
       Promise.resolve().then(()=>handle(JSON.parse(line))).then(data=>conn.end(JSON.stringify(data))).catch(e=>{
         conn.end(JSON.stringify({error:e.message}))
         if(closing)fail(e)
@@ -117,7 +128,10 @@ async function start(){
     if(busy||closing)return
     try{
       if(clients())last=Date.now()
-      if(preview&&Date.now()>=until)await revoke()
+      if(preview&&Date.now()>=until){
+        busy=true
+        try{await revoke()}finally{busy=false}
+      }
       if(!preview&&Date.now()-last>=idle)await finish('idle')
     }catch(e){await fail(e)}
   },1000)

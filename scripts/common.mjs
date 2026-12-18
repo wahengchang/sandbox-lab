@@ -61,7 +61,7 @@ export function acquire(){
   fs.mkdirSync(lock,{mode:0o700})
   const token=randomUUID(), file=lock+'/owner'
   atomic(file,{pid:process.pid,token,started:cmd('ps','-p',String(process.pid),'-o','lstart=')})
-  return ()=>{assert.equal(read(file).token,token);fs.unlinkSync(file);fs.rmdirSync(lock)}
+  return Object.assign(()=>{assert.equal(read(file).token,token);fs.unlinkSync(file);fs.rmdirSync(lock)},{token})
 }
 export function failure(e){
   console.error(JSON.stringify({ok:false,error:e.message,detail:e.stderr?.toString().slice(-500),next:'Check prerequisites, storage and active sessions. Preserve disks on failure.'}))
