@@ -16,6 +16,7 @@ Evidence was collected on macOS 26.6, Apple M2, Node 22.22.0 and Gondolin 0.14.0
 | A09 | [Recovery](05-recovery.md) | PASS with injected failures |
 | A10 | [Independent skill](06-release.md) | PASS after independent retry |
 | A11 | [Legacy regression](06-release.md) | PASS |
+| A12 | [Fixed browser jobs](07-browser.md) | PASS for cold, build, branch, resume, public smoke and verified media. Model and general-purpose snapshot comparisons have separate evidence limits. |
 
 Run npm test. With the installed runtime, set LAB_NETWORK_TEST=1 for SDK policy checks. For the recovery fixture, set LAB_RECOVERY_PROJECT to a disposable directory and LAB_RECOVERY_CHECKPOINT to a known local checkpoint from this image. Run while no VM is active. It creates retained test disks for inspection.
 
