@@ -55,6 +55,12 @@ node "$JOB" cancel trial-01
 
 Use `status` for bounded phase samples, package and sandbox checks, guest timings and the last verified result. Use `cancel` only for a job you intend to interrupt. The cancellation acknowledgment means the request was recorded. Check the worker's terminal result and `stopState` to confirm saving. Private journals and recipe receipts live under the host configuration's `browser-jobs` directory. Exported files remain in the project's `.sandbox-lab/artifacts`.
 
+## When a package pin disappears
+
+Cold starts and builds need the exact recipe versions on the configured Alpine mirror. `recipe_unavailable` means APK could not resolve the requested packages. Check mirror reachability and the Alpine release and architecture before changing pins. `recipe_mismatch` means a receipt or installed version failed validation. For work independent of this recipe, use the [ordinary manager](commands.md).
+
+To update, verify the new packages on a clean guest, revise the pins and recipe ID in `scripts/browser-guest.mjs`, and run the tests. Any driver change invalidates old browser receipts. Use new builder and snapshot names with two free slots, plus one more for a fresh validation branch. Verify local media, isolation and the public smoke before adoption. Keep the old snapshot and matching driver revision for rollback. Snapshots do not receive security updates automatically. Avoid using an outdated browser for public sites.
+
 ## Trust, recovery and updates
 
 - The base image ID and guest driver digest bind the host receipt to the signed inventory's stable item ID and disk hash. The manager rechecks the source at start and verifies checkpoint bytes. Existing ordinary environments and snapshots keep their original manager interface. To refresh the recipe, build under new names. A stale receipt fails closed.

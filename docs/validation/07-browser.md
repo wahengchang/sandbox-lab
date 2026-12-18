@@ -31,11 +31,11 @@ The cold guest installation itself took a median 87.518 s and at most 123.993 s.
 
 The separate public branch succeeded once. VM ready was 6.426 s, run requested 6.610 s, browser ready 8.934–9.273 s, page ready 9.763–10.102 s, and the completed guest result arrived at 10.294 s. Example Domain returned 200 and the wrapper reported a blocked additional request. The manager confirmed stop at 19.472 s and finished at 19.482 s. This target has zero benchmark actions and produces no media. Earlier public probing failed Chromium certificate validation. A per-run NSS profile containing the guest's Gondolin CA enabled the verified HTTPS result.
 
-The harness's optional `requestedAt` covered only local job-file creation to runner receipt, 30–38 ms where present. The first cold job omitted it. The human request, controller deliberation, worker dispatch and account-wide request usage were unmeasured in this suite. The historical 462 s browser-preparation interval ended at script launch on another workload. The historical interval and this suite have different workload and timing boundaries. This suite can compare disk preparation modes. It cannot separate scripting, role separation or model choice.
+The harness's optional `requestedAt` covered only local job-file creation to runner receipt, 30–38 ms where present. The first cold job omitted it. Per-job controller deliberation, worker dispatch and model usage were unavailable in this suite. The historical 462 s browser-preparation interval ended at script launch on another workload. The historical interval and this suite have different workload and timing boundaries. This suite can compare disk preparation modes. It cannot separate scripting, role separation or model choice.
 
 ## Storage and resource trade-offs
 
-| Work | Median allocated disk growth (MiB/job) | Peak sampled runner RSS (MiB) | Peak runner CPU (%) | Lowest guest memory available (MiB) | Lowest guest disk available (MiB) |
+| Work | Median summed file allocation increase (MiB/job) | Peak sampled runner RSS (MiB) | Peak runner CPU (%) | Lowest guest memory available (MiB) | Lowest guest disk available (MiB) |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Cold local | 736.3 | 615.5 | 202.5 | 749.9 | 1,086.7 |
 | Build and snapshot | 1,472.3 | 580.7 | 200.4 | 750.8 | 1,086.7 |
@@ -43,9 +43,11 @@ The harness's optional `requestedAt` covered only local job-file creation to run
 | Same environment local | 737.3 | 662.4 | 205.6 | 734.4 | 1,081.6 |
 | Public branch | 736.2 | 617.7 | 204.8 | 753.4 | 1,082.0 |
 
+The build row counts both the builder and its snapshot. APFS may share their blocks. The table sums allocated bytes per file and cannot predict reclaimable space. Sampled free space on the shared volume fell by about 1,472 MiB during each build, including any concurrent filesystem activity.
+
 The runner sampled host values at phase boundaries and every two seconds. The guest sampled whole-guest CPU ticks, available memory and free disk at 50 ms intervals. Host pressure levels were 1–2. Sampled free space on the shared project/cache volume ranged from 175.15 to 188.10 GiB. CPU percentages can span multiple cores. RSS belongs to the VM runner. The controller, worker and total-system memory peaks were unmeasured. Phase sampling may miss brief peaks. Separate internal-volume consumption was unmeasured.
 
-The first cold environment occupied 772,096,000 allocated bytes after its initial save. The next five saves brought the cumulative total to 1,545,240,576, 2,318,909,440, 3,092,185,088, 3,864,674,304 and 4,637,229,056 bytes. Those five saves added 3.600 GiB and left six disk generations in one slot. The two template projects each ended with five stopped entries and zero free slots. The cold project ended with three stopped entries and two free slots. Per-file allocation includes history and can count shared APFS blocks more than once.
+The first cold environment occupied 772,096,000 allocated bytes after its initial save. The next five saves brought the cumulative total to 1,545,240,576, 2,318,909,440, 3,092,185,088, 3,864,674,304 and 4,637,229,056 bytes. Those five saves added 3.600 GiB and left six disk generations in one slot. The two template projects each ended with five stopped entries and zero free slots. The cold project ended with three stopped entries and two free slots. File allocation includes history.
 
 Using the medians for complete jobs gives a time break-even of **two fresh branches**. The one-time build took 120.573 s and each branch saved an estimated 77.641 s against a cold run. This calculation assumes repeat jobs similar to the measured page and excludes future template maintenance. The original media workload and model costs use different boundaries. A monetary break-even for these VM jobs is unknown.
 
@@ -57,7 +59,13 @@ The earlier package probe measured 177,248 KiB used before installation and 874,
 - The browser and initial renderers used an unprivileged UID. Chromium reported a namespace sandbox with PID and network namespaces and seccomp-BPF with TSYNC. Kernel process status confirmed nested renderer PID namespaces, `NoNewPrivs=1`, seccomp mode 2 and an extra renderer filter. The recipe checks both sources before accepting work.
 - A replay of the completed first job returned its recorded result. The sixth entry requested in a full template project failed with `quota_full` in 306 ms and started no VM. A marker created in one branch was absent in another and survived reopening the first. Both source snapshot hashes remained unchanged. The final signed inventories showed all entries stopped.
 - The earlier capability probe left a diagnostic guest exec behind after interrupting an interactive certificate command. Session discovery and stop returned busy during a later transfer. The controller authorized fixture-specific shutdown and official recovery after checking session, processes and disk holders. Recovery took 12.32 s, preserved the working disk byte-for-byte and verified a recovered checkpoint. This occurred outside the timed suite. The new browser manager bounds file acquisition and uses guest-side cancellation. A final SDK upload acknowledgment can still stall. Follow the [browser recovery guidance](../../references/browser-jobs.md).
-- The preflight suite passed **29/29**, including both optional SDK-network and recovery tests. Concurrent claims, duplicate jobs, cancel during prepare or run, timed-out work, unavailable storage, low disk, memory pressure, redirect/browser errors, failed exports, failed saves, source mismatches and interrupted workers have simulated cases. The stuck diagnostic and recovery, warm isolation markers, full-project refusal and public smoke have real-VM evidence. The timed suite did not induce every failure on the live host.
+- The original preflight suite passed 29/29. After adding the package error regression test, all **30/30** passed with the optional SDK-network and recovery fixtures enabled. Concurrent claims, duplicate jobs, cancel during prepare or run, timed-out work, unavailable storage, low disk, memory pressure, redirect/browser errors, failed exports, failed saves, source mismatches and interrupted workers have simulated cases. The stuck diagnostic and recovery, warm isolation markers, full-project refusal and public smoke have real-VM evidence. The timed suite did not induce every failure on the live host.
+
+## Development and benchmark accounting
+
+At the original delivery cutoff (2026-12-18 10:00:45 UTC), the controller, browser, host and research sessions, all five handoff sessions and 22 separate decision and probe calls totaled **54,881,572 tokens** (724,504 uncached input, 54,008,041 cached input, 149,027 output). The estimate was **578.79 standard credits** under the [recorded rates](../browser-strategy.md#usage-calculator). We summed nine session counter deltas and counted the shared decision controller once. This covers implementation, coordination, testing, troubleshooting and delivery through that cutoff. It excludes the historical workload, subsequent review and unrelated account activity. We lack actual billing and provider request IDs for cross-session reconciliation.
+
+During the timed suite window (09:37:48.860–09:51:27.757 UTC), the controller recorded 3,747,146 tokens (46.77 credits) and the worker 5,635,359 (19.38 credits). Their combined 9,382,505 tokens and 66.15 credits are already included above. The window includes harness development and verification. Session events cannot isolate each job's agent cost, so these totals do not establish a monetary break-even.
 
 ## Fresh-context handoff pilot
 
@@ -86,6 +94,8 @@ Each row uses the changes in that session's cumulative counters. The sums of the
 Both split-role runs reached a first click within 90 seconds and used fewer than 300,000 recorded role tokens. The single-agent run also fell within the 30-second / 100,000-token stretch bounds. With one sample per configuration, differences in time, token mix and rate equivalents cannot establish repeatable savings or a preferred worker model. These same-environment resumes are separate from the five fresh-branch measurements above.
 
 ## Reproduce
+
+Cold runs and template builds depend on the pinned Alpine packages still being available. See [package updates and rollback](../../references/browser-jobs.md#when-a-package-pin-disappears). In a separate disposable VM, a test copy of the driver requested an unavailable Chromium revision with APK simulation enabled. The job reported `recipe_unavailable` at install, exported nothing and confirmed a saved, stopped environment.
 
 Use a trusted disposable parent with enough disk for three projects and retained history, the pinned runtime, a verified image and one available VM slot on the Mac. If this installation uses a generated shell setup such as `~/.config/sandbox-lab/env.sh`, source it in this shell. Set `DISPOSABLE_PARENT` to an existing absolute directory and export the actual controller and worker IDs and models. Run from a checkout of this revision.
 

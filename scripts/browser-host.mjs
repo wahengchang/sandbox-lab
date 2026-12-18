@@ -30,8 +30,15 @@ const failures = [
     'browser_launch_failed',
   ],
   [/Pinned browser packages|version does not match/, 'recipe_mismatch'],
+  [/unable to select packages|unsatisfiable constraints|no such package/i, 'recipe_unavailable'],
   [/blocked by client|BlockedByClient|ERR_BLOCKED_BY_CLIENT/i, 'navigation_blocked'],
 ]
+
+export function commandFailure(error) {
+  const diagnostic = String(error.stderr || '') + String(error.stdout || '')
+  const code = failures.find(([pattern]) => pattern.test(diagnostic))?.[1]
+  return code || (error.killed ? 'command_timed_out' : 'command_failed')
+}
 
 async function json(file, args, env, timeout = 180000) {
   const running = exec(file, args, {
@@ -45,9 +52,7 @@ async function json(file, args, env, timeout = 180000) {
   try {
     stdout = (await running).stdout
   } catch (e) {
-    const diagnostic = String(e.stderr || '') + String(e.stdout || '')
-    const code = failures.find(([pattern]) => pattern.test(diagnostic))?.[1]
-    throw Error(code || (e.killed ? 'command_timed_out' : 'command_failed'))
+    throw Error(commandFailure(e))
   }
   try {
     return JSON.parse(stdout.trim())

@@ -5,8 +5,23 @@ import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { runGuest } from '../scripts/browser-host.mjs'
+import { commandFailure, runGuest } from '../scripts/browser-host.mjs'
 import { cancel, journal, parseJob, runJob, status } from '../scripts/browser-job.mjs'
+
+test('unavailable package pins are distinct from installed version drift and generic failures', () => {
+  for (const stderr of [
+    'browser-guest: Command failed: apk add --no-cache ERROR: unable to select packages:',
+    'ERROR: unsatisfiable constraints:',
+    'chromium (no such package)',
+  ]) {
+    assert.equal(commandFailure({ stderr }), 'recipe_unavailable')
+  }
+  assert.equal(
+    commandFailure({ stderr: 'Pinned browser packages do not match' }),
+    'recipe_mismatch',
+  )
+  assert.equal(commandFailure({ stderr: 'apk: temporary error' }), 'command_failed')
+})
 
 const project = '/approved-project'
 const hash = 'a'.repeat(64)
