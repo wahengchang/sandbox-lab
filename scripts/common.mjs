@@ -1,0 +1,69 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import os from 'node:os'
+import assert from 'node:assert/strict'
+import {execFileSync} from 'node:child_process'
+import {createHash,randomUUID} from 'node:crypto'
+import {createRequire} from 'node:module'
+export const home=path.resolve(process.env.SANDBOX_LAB_CONFIG||path.join(os.homedir(),'.config/sandbox-lab'))
+export const root=path.dirname(import.meta.dirname), ready=home+'/readiness.json'
+export const imageID='9ec8f6c5-bd1f-5ac8-9bc2-2efd531c2359'
+export const read=f=>JSON.parse(fs.readFileSync(f,'utf8'))
+export const cmd=(f,...args)=>execFileSync(f,args,{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
+export const sha=data=>createHash('sha256').update(data).digest('hex')
+export const hash=f=>cmd('/usr/bin/shasum','-a','256','--',f).slice(0,64)
+export const mkdir=p=>fs.mkdirSync(p,{recursive:true,mode:0o700})
+export function atomic(f,data){
+  const t=f+'.'+randomUUID()
+  fs.writeFileSync(t,JSON.stringify(data,null,2),{flag:'wx',mode:0o600,flush:true})
+  fs.renameSync(t,f)
+}
+export function guard(){
+  const loc=os.homedir()+'/.config/mac-sandbox-lab/location.json'
+  if(!fs.existsSync(loc))return null
+  const b=read(loc)
+  const xml=cmd('/usr/sbin/diskutil','info','-plist',b.volume_uuid)
+  const v=JSON.parse(execFileSync('/usr/bin/plutil',['-convert','json','-o','-','-'],{input:xml}))
+  const p=path.resolve(v.MountPoint,b.relative_path)
+  assert(v.VolumeUUID===b.volume_uuid && v.Internal===false && v.WritableVolume && p.startsWith(v.MountPoint+'/') && fs.realpathSync(p)===p && fs.statSync(p).dev===fs.statSync(v.MountPoint).dev && !fs.lstatSync(p+'/.lab-root').isSymbolicLink(),'LAB_UNAVAILABLE')
+  assert.deepEqual(read(p+'/.lab-root'),b)
+  fs.accessSync(p,fs.constants.W_OK)
+  return p
+}
+export function config(){
+  const lab=guard(), cache=lab?lab+'/cache':home+'/cache'
+  const qemu=cmd('/usr/bin/which','qemu-img')
+  assert(process.platform==='darwin'&&process.arch==='arm64'&&Number(cmd('sw_vers','-productVersion').split('.')[0])>=14,'Requires Apple Silicon and macOS 14+')
+  const [major,minor]=process.versions.node.split('.').map(Number)
+  assert(major>22 || major===22&&minor>=19,'Use Node 22.19+')
+  const lock=hash(root+'/package-lock.json')
+  return {node:process.version,host:os.hostname(),arch:process.arch,os:os.release(),qemu,qemuVersion:cmd(qemu,'--version').split('\n')[0],cache,image:cache+'/images/'+imageID,lock}
+}
+export const checks=['image','boot','file','isolation','https','restore','cleanup']
+export function doctor(){
+  const expected=config(), r=read(ready)
+  assert.deepEqual(r.config,expected,'Configuration changed. Run install.mjs')
+  assert(checks.every(k=>r.checks[k]) && fs.existsSync(r.cli) && fs.existsSync(expected.image+'/manifest.json'),'Incomplete readiness. Run install.mjs')
+  return r
+}
+export function sdk(runtime){return import(createRequire(runtime+'/package.json').resolve('@earendil-works/gondolin'))}
+export function verify(image){
+  assert.equal(hash(image+'/manifest.json'),'ec3be2b2d807030ecb223675a9b7d2c97b6392ddbb230286f3b38dc6969e9e75')
+  const m=read(image+'/manifest.json')
+  for(const [key,name] of Object.entries(m.assets)){
+    const f=image+'/'+name
+    assert.equal(fs.realpathSync(f),f)
+    assert.equal(hash(f),m.checksums[key])
+  }
+}
+export function acquire(){
+  const lock='/private/tmp/sandbox-lab-machine-v1'
+  fs.mkdirSync(lock,{mode:0o700})
+  const token=randomUUID(), file=lock+'/owner'
+  atomic(file,{pid:process.pid,token,started:cmd('ps','-p',String(process.pid),'-o','lstart=')})
+  return ()=>{assert.equal(read(file).token,token);fs.unlinkSync(file);fs.rmdirSync(lock)}
+}
+export function failure(e){
+  console.error(JSON.stringify({ok:false,error:e.message,detail:e.stderr?.toString().slice(-500),next:'Check prerequisites, storage and active sessions. Preserve disks on failure.'}))
+  process.exitCode=1
+}
