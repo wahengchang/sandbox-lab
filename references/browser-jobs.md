@@ -1,21 +1,22 @@
 # Fixed browser jobs
 
-Use the browser runner for a repeatable ten-action local page or an HTTPS smoke test of `https://example.org/`. Local jobs produce `start.png`, `finish.png` and `clip.mp4`. The smoke test checks the page title, final URL and successful response. Its result contains an HTTP status and page-ready time. Neither target opens a preview.
+Use the browser runner for a repeatable ten-action local page or an HTTPS smoke test of `https://example.org/`. Local runs (except template builds) produce `start.png`, `finish.png` and `clip.mp4`. The smoke test checks the page title, final URL and successful response. Its result contains an HTTP status and page-ready time. Neither target opens a preview.
 
 ## Assign and run one job
 
-The controller selects an authorized project, target, environment, deadline and deliverables. Give a separate worker only those facts and the controller and worker identities. The runner records the declared IDs and models. Agent authentication, restricted host tools, process permissions and model billing belong to the calling system. A missing independent worker yields `worker_unavailable`. For an explicitly selected single-agent experiment set `singleAgent` to `true` and omit the worker or match the controller ID and model exactly.
+The controller sends a separate worker the job fields in [SKILL.md](../SKILL.md#fixed-browser-jobs). Keep any reporting preferences outside the job JSON. The runner records the declared IDs and models. Agent authentication, restricted host tools, process permissions and model billing belong to the calling system. A missing independent worker yields `worker_unavailable`. For an explicitly selected single-agent experiment set `singleAgent` to `true` and omit the worker or match the controller ID and model exactly.
 
-Start in the approved project with a verified runtime. Use the absolute installed skill path as `SKILL`. Export the canonical project path in every worker shell, including later status and cancellation calls. Worktrees are separate projects. Set the four role variables below to the actual role IDs and model IDs from your dispatch system.
+The controller takes `projectRef` from the `project` field of `node "$SKILL/scripts/environment.mjs" list` in the approved project. Worktrees are separate projects. In every worker shell, including status and cancellation calls, set `PROJECT_REF` to that exact dispatched path, even when starting in a subdirectory. Use the absolute installed skill path as `SKILL`. Set the four role variables below to the actual role IDs and model IDs from your dispatch system.
 
 ```sh
-export SANDBOX_LAB_PROJECT="$(pwd -P)"
+export SANDBOX_LAB_PROJECT="${PROJECT_REF:?Set PROJECT_REF from the dispatch}"
+cd "$SANDBOX_LAB_PROJECT" || exit 1
 JOB="$SKILL/scripts/browser-job.mjs"
-node "$SKILL/scripts/doctor.mjs"
+node "$SKILL/scripts/doctor.mjs" || exit 1
 node "$SKILL/scripts/environment.mjs" list
 ```
 
-This example prepares a one-time clean build and a new local task. Choose unused names. The commands create new files exclusively.
+Stop on error or if the returned `project` differs from the dispatched `projectRef`. Check names and slots before writing files. The example runs two separate jobs in order, a clean build and a fresh branch. It needs three free slots and creates new request files exclusively. Outputs are fixed. Adding an `artifacts` field or other unknown keys returns `invalid_job`.
 
 ```sh
 node --input-type=module <<'JS'
@@ -34,7 +35,16 @@ for (const [mode, jobId, environment] of [
   fs.writeFileSync(jobId + '.json', JSON.stringify(job) + '\n', { flag: 'wx', mode: 0o600 })
 }
 JS
-node "$JOB" run build-v1.json && node "$JOB" run trial-01.json
+```
+
+Only after both files were created successfully, run the build. Wait for `state: completed` and a verified snapshot before running the branch.
+
+```sh
+node "$JOB" run build-v1.json
+```
+
+```sh
+node "$JOB" run trial-01.json
 ```
 
 | Mode | Source and behavior | Free slots needed at start |
