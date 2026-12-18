@@ -51,3 +51,16 @@ test('read-only and foreign directories are not adopted', () => {
     fs.rmSync(dir, { recursive: true })
   }
 })
+test('guard against macOS truncating the CLI session socket', async () => {
+  const { sessionDirectory } = await import('../scripts/common.mjs')
+  const previous = process.env.GONDOLIN_SESSIONS_DIR
+  try {
+    process.env.GONDOLIN_SESSIONS_DIR = '/private/tmp/' + 'a'.repeat(66)
+    assert.throws(sessionDirectory, /too long/)
+    process.env.GONDOLIN_SESSIONS_DIR = '/private/tmp/short-session-registry'
+    assert.equal(sessionDirectory(), process.env.GONDOLIN_SESSIONS_DIR)
+  } finally {
+    if (previous === undefined) delete process.env.GONDOLIN_SESSIONS_DIR
+    else process.env.GONDOLIN_SESSIONS_DIR = previous
+  }
+})

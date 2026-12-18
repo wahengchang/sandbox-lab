@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { store, item, add, verified } from './store.mjs'
 import { boot, save, stopped, budget } from './engine.mjs'
 import { upload, download } from './workspace.mjs'
-import { doctor, acquire, hash, guard } from './common.mjs'
+import { doctor, acquire, hash, sessionDirectory } from './common.mjs'
 const [p, name, baseName] = process.argv.slice(2)
 const socket = '/private/tmp/sl-' + randomUUID() + '.sock',
   idle = 1800000
@@ -90,7 +90,7 @@ async function handle({ op, id, args }) {
   busy = true
   try {
     if (op === 'stop') return await finish('requested')
-    if (op === 'session') return { session: vm.id, cli: r.cli }
+    if (op === 'session') return { session: vm.id, cli: r.cli, sessionsDir: sessionDirectory() }
     if (op === 'import') return await upload(vm, ...args)
     if (op === 'export') return await download(vm, db, args[0])
     if (op === 'revoke') {
@@ -195,6 +195,7 @@ async function start() {
     session: vm.id,
     runner: pid,
     startedAt: new Date(),
+    sessionsDir: sessionDirectory(),
     error: null,
   })
   db.log(it)

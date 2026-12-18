@@ -7,3 +7,14 @@
 - Stale index lock, missing signing key or conflicting owner — retain the workspace, inspect the last signed state and logs with the operator. Do not replace state with data from a cloned repository.
 - Transfer interrupted — verify the source and scan again. Only completed exports appear in artifacts. Report failed exports and still try to save the environment.
 - Preview unavailable — check the guest port and service logs, then revoke and request a fresh preview. The IPv4 loopback port is assigned dynamically.
+
+## Long home directories
+
+macOS has a short Unix socket path limit. If doctor reports a long session path, set a short private directory before install or start. Keep this variable identical for every management and official CLI invocation, including subsequent shells. For example, create it once with the following commands.
+
+```sh
+export GONDOLIN_SESSIONS_DIR="$(mktemp -d /private/tmp/sl-sessions.XXXXXXXX)"
+printf '%s\n' "$GONDOLIN_SESSIONS_DIR"
+```
+
+Reuse the printed path for the rest of the session. The session response supplies sessionsDir. If an older installation started with a truncated path, stop the VM with the management script before restarting. Do not create a second VM to work around failed discovery.

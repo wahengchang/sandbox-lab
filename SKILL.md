@@ -21,7 +21,7 @@ node "$LAB" start trial
 node "$LAB" session trial
 ```
 
-Choose a unique name for new work. Starting a stopped name resumes its disk. For a running name use session directly. Use the returned absolute cli and session as CLI and SESSION. Check session again before each call. Stop on error, never omit --sock or use an old ID.
+Choose a unique name for new work. Starting a stopped name resumes its disk. For a running name use session directly. Use the returned absolute cli and session as CLI and SESSION. Export its sessionsDir as GONDOLIN_SESSIONS_DIR for official commands. Check session again before each call. Stop on error, never omit --sock or use an old ID.
 
 ```sh
 "$CLI" exec --sock "$SESSION" -- sh -ec 'cd /workspace && uname -m'

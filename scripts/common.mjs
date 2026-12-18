@@ -54,7 +54,29 @@ export function guard() {
   fs.accessSync(p, fs.constants.W_OK)
   return p
 }
+export function sessionDirectory() {
+  const dir =
+    process.env.GONDOLIN_SESSIONS_DIR ??
+    path.join(
+      process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), '.cache'),
+      'gondolin',
+      'sessions',
+    )
+  assert(
+    path.isAbsolute(dir) && Buffer.byteLength(dir + '/' + randomUUID() + '.sock') < 104,
+    'Session socket path too long or relative. Set GONDOLIN_SESSIONS_DIR to a short private directory for both the manager and CLI. See troubleshooting.',
+  )
+  if (fs.existsSync(dir)) {
+    const stat = fs.lstatSync(dir)
+    assert(
+      stat.isDirectory() && stat.uid === process.getuid() && !(stat.mode & 0o022),
+      'Session directory must be owned by you and not group or world writable',
+    )
+  }
+  return dir
+}
 export function config() {
+  sessionDirectory()
   const lab = guard(),
     cache = lab ? lab + '/cache' : home + '/cache'
   let qemu

@@ -64,6 +64,10 @@ try {
   await guest(
     'cd /workspace; echo passed >test; python3 -m http.server 8172 </dev/null >/tmp/web.log 2>&1 &',
   )
+  assert.equal(
+    await guest('curl -fsS --retry 4 --retry-connrefused http://127.0.0.1:8172/test'),
+    'passed',
+  )
   const occupied = net.createServer()
   await new Promise((resolve) => occupied.listen(0, '127.0.0.1', resolve))
   try {
