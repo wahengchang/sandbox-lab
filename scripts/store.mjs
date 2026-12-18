@@ -80,7 +80,12 @@ export function store(p, init = false) {
   function withIndex(fn, checkStorage = guard, owner) {
     checkStorage()
     const lock = dir + '/index.lock'
-    fs.mkdirSync(lock)
+    try {
+      fs.mkdirSync(lock)
+    } catch (error) {
+      if (error.code === 'EEXIST') throw Error('Project index lock is held', { cause: error })
+      throw error
+    }
     const created = fs.lstatSync(lock)
     const receipt = lock + '/owner.json'
     try {
@@ -123,6 +128,31 @@ export function item(s, name) {
   const it = s.items.find((x) => x.name === name)
   assert(it, 'Unknown environment or snapshot')
   return it
+}
+export function launchSource(state, name, baseName, request) {
+  const existing = state.items.find((entry) => entry.name === name)
+  const snapshot = baseName ? item(state, baseName) : null
+  if (request) {
+    assert(
+      ['cold', 'build', 'branch', 'resume'].includes(request.mode) &&
+        /^[0-9a-f-]{36}$/.test(request.token),
+      'Browser start precondition',
+    )
+    if (request.mode !== 'resume') assert(!existing, 'Browser start precondition')
+    if (request.mode === 'resume' || request.mode === 'branch') {
+      const source = snapshot || existing
+      assert(
+        source && source.state === 'stopped' &&
+          source.id === request.expected?.id && source.hash === request.expected.hash,
+        'Browser start precondition',
+      )
+    }
+  }
+  if (existing)
+    assert(!baseName && existing.kind === 'environment' && existing.state === 'stopped', 'Cannot start in this state')
+  if (snapshot)
+    assert(snapshot.kind === 'snapshot' && snapshot.state === 'stopped', 'Snapshot is unavailable')
+  return { existing, snapshot }
 }
 export function add(s, name, kind = 'environment') {
   assert(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/.test(name || ''), 'Invalid name')

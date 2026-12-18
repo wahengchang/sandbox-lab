@@ -6,13 +6,14 @@ import path from 'node:path'
 import { execFile, spawnSync } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createHash } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 
 const failureFixture = path.join(import.meta.dirname, 'cleanup-faults.mjs')
 const cli = path.resolve(import.meta.dirname, '../scripts/environment.mjs')
 const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'lab-cleanup-tests-'))
 const config = path.join(root, 'settings')
 process.env.SANDBOX_LAB_CONFIG = config
-const { store, add } = await import('../scripts/store.mjs')
+const { store, add, launchSource } = await import('../scripts/store.mjs')
 const run = promisify(execFile)
 const digest = (data) => createHash('sha256').update(data).digest('hex')
 test.after(() => fs.rmSync(root, { recursive: true }))
@@ -49,9 +50,9 @@ function fixture() {
   return { db, entry, env, call, remove, assertKept }
 }
 
-test('delete preserves the success contract and leaves unrelated disks and exports', () => {
+test('delete flushes intent before staging and preserves unrelated disks and exports', () => {
   const f = fixture()
-  const result = f.remove()
+  const result = f.remove('verify-write-order')
   assert.equal(result.status, 0, result.stderr)
   const reply = JSON.parse(result.stdout)
   assert.equal(reply.removed, f.entry.id)
@@ -117,8 +118,60 @@ test('a new UUID cannot resume on a different volume and pressure exits without 
   assert.match(f.remove('pressure-after-stage').stderr, /Deletion pending.*Memory pressure/)
   assert(!fs.existsSync(path.join(f.db.dir, 'index.lock')))
   const before = f.db.load()
+  const progress = JSON.parse(f.call(['list']).stdout).items[0].deletion
+  assert.equal(progress.phase, 'staging')
+  assert.deepEqual(progress.staged, [f.entry.disk])
+  assert.deepEqual(progress.unverified, [...f.entry.history, ...f.entry.rescued].map((record) => record.disk))
   assert.match(f.remove('wrong-volume').stderr, /Reconnect the original cleanup volume/)
   assert.deepEqual(f.db.load(), before)
+  assert.equal(f.remove().status, 0)
+  f.assertKept()
+})
+
+test('a mounted shadow after unlink cannot be treated as a completed deletion', () => {
+  const f = fixture()
+  const interrupted = f.remove('offline-after-unlink')
+  assert.equal(interrupted.status, 1)
+  fs.rmdirSync(f.db.dir)
+  fs.renameSync(f.db.dir + '-offline', f.db.dir)
+  assert.equal(f.db.load().items[0].deletion.phase, 'unlinking')
+  const progress = JSON.parse(f.call(['list']).stdout).items[0].deletion
+  assert.deepEqual(progress.completed, [f.entry.disk])
+  assert.equal(progress.staged.length, 2)
+  releaseFixtureLock(f.db, interrupted.pid)
+  assert.equal(f.remove().status, 0)
+  f.assertKept()
+})
+
+test('an open-file check timeout after staging preserves all staged files', () => {
+  const f = fixture()
+  assert.match(f.remove('lsof-timeout-after-stage').stderr, /Deletion pending.*timed out/)
+  const progress = JSON.parse(f.call(['list']).stdout).items[0].deletion
+  assert.equal(progress.completed.length, 0)
+  assert.equal(progress.staged.length, 3)
+  assert.equal(f.remove().status, 0)
+  f.assertKept()
+})
+
+test('regular and browser starts reject deleting sources and a snapshot disk can be deleted', () => {
+  const f = fixture()
+  const state = f.db.load()
+  const entry = state.items[0]
+  entry.state = 'deleting'
+  const token = '00000000-0000-0000-0000-000000000000'
+  const expected = { id: entry.id, hash: entry.hash }
+  assert.throws(() => launchSource(state, entry.name, undefined, null), /Cannot start/)
+  assert.throws(() => launchSource(state, entry.name, undefined, { token, expected, mode: 'resume' }), /Browser start/)
+  entry.kind = 'snapshot'
+  assert.throws(() => launchSource(state, 'child', entry.name, null), /Snapshot is unavailable/)
+  assert.throws(() => launchSource(state, 'child', entry.name, { token, expected, mode: 'branch' }), /Browser start/)
+  entry.state = 'stopped'
+  assert.equal(launchSource(state, 'child', entry.name, { token, expected, mode: 'branch' }).snapshot, entry)
+  assert.equal(f.call(['snapshot', entry.name, 'saved']).status, 0)
+  const saved = f.db.load().items.find((record) => record.name === 'saved')
+  assert(saved.disk.startsWith('checkpoints/'))
+  assert.equal(f.call(['delete', saved.name, saved.id]).status, 0)
+  assert(!fs.existsSync(path.join(f.db.dir, saved.disk)))
   assert.equal(f.remove().status, 0)
   f.assertKept()
 })
@@ -137,21 +190,39 @@ test('replacement during rename is preserved and leaves the deletion visible', (
   assert.throws(() => db.change((s) => add(s, entry.name)), /already used/)
 })
 
-for (const fault of ['before-intent', 'after-intent', 'after-stage', 'after-unlink']) {
+test('an empty replacement staging directory cannot erase a pending deletion', () => {
+  const f = fixture()
+  assert.match(f.remove('replace-quarantine').stderr, /Staging directory identity changed/)
+  const it = f.db.load().items[0]
+  assert.equal(it.state, 'deleting')
+  const stage = path.join(f.db.dir, 'tmp', 'delete-' + it.deletion.token)
+  assert.equal(fs.readdirSync(stage + '-moved').length, 3)
+  assert.match(f.remove().stderr, /Staging directory identity changed/)
+  fs.rmdirSync(stage)
+  fs.renameSync(stage + '-moved', stage)
+  assert.equal(f.remove().status, 0)
+  f.assertKept()
+})
+
+function releaseFixtureLock(db, pid) {
+  const lock = path.join(db.dir, 'index.lock')
+  const receipt = path.join(lock, 'owner.json')
+  const owner = JSON.parse(fs.readFileSync(receipt, 'utf8'))
+  assert.equal(owner.pid, pid)
+  assert(owner.started)
+  assert.throws(() => process.kill(owner.pid, 0), { code: 'ESRCH' })
+  fs.unlinkSync(receipt)
+  fs.rmdirSync(lock)
+}
+
+for (const fault of ['before-intent', 'after-intent', 'after-stage', 'after-unlinking-intent', 'after-unlink']) {
   test('SIGKILL ' + fault + ' preserves enough state to resume safely', () => {
     const f = fixture()
     const interrupted = f.remove(fault)
     assert.equal(interrupted.signal, 'SIGKILL', interrupted.stderr)
     const { db, entry } = f
-    const lock = path.join(db.dir, 'index.lock')
-    const receipt = path.join(lock, 'owner.json')
-    const owner = JSON.parse(fs.readFileSync(receipt, 'utf8'))
-    assert.equal(owner.pid, interrupted.pid)
-    assert(owner.started)
-    assert.throws(() => process.kill(owner.pid, 0), { code: 'ESRCH' })
     assert.equal(f.remove().status, 1, 'A dead owner is not unlocked automatically')
-    fs.unlinkSync(receipt)
-    fs.rmdirSync(lock)
+    releaseFixtureLock(db, interrupted.pid)
     if (fault === 'before-intent') {
       assert.equal(db.load().items[0].state, 'stopped')
       assert.equal(fs.readFileSync(db.disk(entry.disk), 'utf8'), 'current')
@@ -166,21 +237,44 @@ for (const fault of ['before-intent', 'after-intent', 'after-stage', 'after-unli
   })
 }
 
-test('concurrent requests with the same ID cannot remove a replacement environment', async () => {
+test('a crash after the final commit leaves only an empty staging directory', () => {
   const f = fixture()
-  const args = [cli, 'delete', f.entry.name, f.entry.id]
-  const results = await Promise.allSettled([
-    run(process.execPath, args, { env: f.env, timeout: 15000 }),
-    run(process.execPath, args, { env: f.env, timeout: 15000 }),
-  ])
-  if (f.db.load().items.some((it) => it.id === f.entry.id)) {
-    const resumed = f.remove()
-    assert.equal(resumed.status, 0, resumed.stderr)
-  } else {
-    assert(results.some((result) => result.status === 'fulfilled'))
-  }
+  const stopped = f.remove('after-final-commit')
+  assert.equal(stopped.signal, 'SIGKILL')
+  releaseFixtureLock(f.db, stopped.pid)
+  const dir = path.join(f.db.dir, 'tmp')
+  const stage = path.join(dir, fs.readdirSync(dir)[0])
+  assert.deepEqual(fs.readdirSync(stage), [])
+  fs.rmdirSync(stage)
   f.assertKept()
-  const replacement = f.db.change((s) => add(s, f.entry.name))
-  assert.notEqual(replacement.id, f.entry.id)
-  assert.match(f.remove().stderr, /requires ID/)
 })
+
+for (const fault of ['pause-staging', 'pause-unlinking']) {
+  test('concurrent resume at ' + fault + ' finishes once and preserves name reuse', async () => {
+    const f = fixture()
+    const gate = path.join(f.db.dir, 'test-gate')
+    const args = [cli, 'delete', f.entry.name, f.entry.id]
+    const paused = run(process.execPath, ['--import', failureFixture, ...args], {
+      env: { ...f.env, LAB_TEST_CLEANUP_FAULT: fault, LAB_TEST_CLEANUP_GATE: gate }, timeout: 15000,
+    }).then(() => ({ status: 0 }), (error) => ({ status: error.code, stderr: error.stderr }))
+    try {
+      const until = Date.now() + 5000
+      while (!fs.existsSync(gate + '.ready') && Date.now() < until) await delay(25)
+      assert(fs.existsSync(gate + '.ready'), 'First process reached the deliberate overlap')
+      assert.equal(f.db.load().items[0].state, 'deleting')
+      assert(!fs.existsSync(path.join(f.db.dir, 'index.lock')))
+      const resumed = f.remove()
+      assert.equal(resumed.status, 0, resumed.stderr)
+      f.assertKept()
+      const replacement = f.db.change((s) => add(s, f.entry.name))
+      assert.notEqual(replacement.id, f.entry.id)
+    } finally {
+      fs.writeFileSync(gate, 'resume')
+      const loser = await paused
+      assert.equal(loser.status, 1)
+      assert.match(loser.stderr, /[Dd]irectory|ENOENT|requires ID|progress changed/)
+      assert(!fs.existsSync(path.join(f.db.dir, 'index.lock')))
+    }
+    assert.match(f.remove().stderr, /requires ID/)
+  })
+}

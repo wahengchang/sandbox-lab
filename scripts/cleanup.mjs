@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { cmd, guard } from './common.mjs'
 import { unused } from './recovery.mjs'
 import { item } from './store.mjs'
@@ -29,6 +30,8 @@ function pinDirectory(file) {
 function bindStorage(root) {
   const cache = guard()
   const cacheCheck = cache && pinDirectory(cache)
+  const marker = cache && path.join(cache, '.lab-root')
+  const markerData = marker && fs.readFileSync(marker, 'utf8')
   const projectCheck = pinDirectory(root)
   const device = cmd('/bin/df', '-P', root).split('\n').at(-1).split(/\s+/, 1)[0]
   assert(/^\/dev\/disk[0-9]+(?:s[0-9]+)*$/.test(device), 'Cannot identify cleanup volume')
@@ -42,6 +45,9 @@ function bindStorage(root) {
     projectCheck()
     mountCheck()
     cacheCheck?.()
+    if (marker)
+      assert(fs.lstatSync(marker).isFile() && fs.readFileSync(marker, 'utf8') === markerData,
+        'Cleanup cache binding marker changed')
   }
   check()
   return { uuid: volume.VolumeUUID, check }
@@ -109,6 +115,37 @@ function diskRecords(it) {
   return [it, ...(it.history || []), ...(it.rescued || [])].filter((record) => record.disk)
 }
 
+function stagingStamp(dir, dev) {
+  const stat = directory(dir)
+  assert(stat.dev === dev && stat.uid === BigInt(process.getuid()) &&
+    (stat.mode & 0o777n) === 0o700n, 'Untrusted cleanup staging directory')
+  return { ino: stat.ino.toString(), birthtimeNs: stat.birthtimeNs.toString() }
+}
+
+export function deletionProgress(db, deletion) {
+  const progress = { phase: deletion.phase, completed: [], staged: [], unverified: [] }
+  try {
+    const dev = directory(db.dir).dev
+    const stage = path.join(db.dir, 'tmp', 'delete-' + deletion.token)
+    if (!deletion.quarantine || !isDeepStrictEqual(stagingStamp(stage, dev), deletion.quarantine))
+      throw Error('Staging directory identity changed')
+    for (const [index, file] of deletion.files.entries()) {
+      const observed = at(path.join(stage, String(index) + '.qcow2'), dev)
+      if (deletion.phase === 'unlinking') {
+        const original = at(path.join(db.dir, file.disk), dev)
+        if (!observed && !original) progress.completed.push(file.disk)
+        else if (!original && isDeepStrictEqual(observed, file.staged)) progress.staged.push(file.disk)
+        else progress.unverified.push(file.disk)
+      } else if (observed && isDeepStrictEqual(afterRename(observed), afterRename(file.original))) {
+        progress.staged.push(file.disk)
+      } else progress.unverified.push(file.disk)
+    }
+    return progress
+  } catch {
+    return { phase: deletion.phase, completed: [], staged: [], unverified: deletion.files.map((file) => file.disk) }
+  }
+}
+
 export function removeEnvironment(db, name, id) {
   pressure()
   const volume = bindStorage(db.dir)
@@ -153,10 +190,9 @@ export function removeEnvironment(db, name, id) {
   assert.equal(deletion.volume, volume.uuid, 'Reconnect the original cleanup volume')
   assert(/^[0-9a-f-]{36}$/.test(deletion.token), 'Invalid deletion intent')
   const quarantine = path.join(db.dir, 'tmp', 'delete-' + deletion.token)
+  const quarantineIdentity = () => stagingStamp(quarantine, dev)
   function checkQuarantine() {
-    const stat = directory(quarantine)
-    assert(stat.dev === dev && stat.uid === BigInt(process.getuid()) &&
-      (stat.mode & 0o777n) === 0o700n, 'Untrusted cleanup staging directory')
+    assert.deepEqual(quarantineIdentity(), deletion.quarantine, 'Staging directory identity changed')
   }
   function pending(state, phase) {
     const current = target(state, name, id)
@@ -174,12 +210,19 @@ export function removeEnvironment(db, name, id) {
   try {
     if (deletion.phase === 'staging') {
       pressure()
-      locked((s) => {
-        pending(s, 'staging')
+      locked((s, commit) => {
+        const current = pending(s, 'staging')
+        deletion = current.deletion
         assert.equal(directory(path.dirname(quarantine)).dev, dev, 'Staging directory changed')
-        if (!fs.lstatSync(quarantine, { throwIfNoEntry: false })) fs.mkdirSync(quarantine, { mode: 0o700 })
-        checkQuarantine()
+        if (deletion.quarantine) return checkQuarantine()
+        if (!fs.lstatSync(quarantine, { throwIfNoEntry: false }))
+          fs.mkdirSync(quarantine, { mode: 0o700 })
+        const stamp = quarantineIdentity()
+        assert.equal(fs.readdirSync(quarantine).length, 0, 'Unexpected files before staging')
         syncDirectory(path.dirname(quarantine))
+        deletion.quarantine = stamp
+        commit()
+        syncDirectory(db.dir)
       })
       const staged = deletion.files.map((file, index) => {
         pressure()
@@ -271,6 +314,7 @@ export function removeEnvironment(db, name, id) {
     })
     try {
       volume.check()
+      checkQuarantine()
       fs.rmdirSync(quarantine)
       db.log({ op: 'delete', ...result }, volume.check)
     } catch (error) {
@@ -278,6 +322,14 @@ export function removeEnvironment(db, name, id) {
     }
     return result
   } catch (error) {
+    if (error.message === 'Project index lock is held') throw error
+    let current
+    try {
+      current = db.load().items.find((entry) => entry.id === id)
+    } catch {
+      throw Error(`Deletion status could not be read for ${name} ${id}: ${error.message}`, { cause: error })
+    }
+    if (current?.state !== 'deleting') throw error
     throw Error(`Deletion pending for ${name} ${id}: ${error.message}`, { cause: error })
   }
 }

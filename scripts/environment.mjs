@@ -3,7 +3,7 @@ import path from 'node:path'
 import net from 'node:net'
 import { fork } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { removeEnvironment } from './cleanup.mjs'
+import { deletionProgress, removeEnvironment } from './cleanup.mjs'
 import { recover } from './recovery.mjs'
 import { project, store, item, add, verified } from './store.mjs'
 import { failure, doctor } from './common.mjs'
@@ -23,6 +23,7 @@ async function main() {
       remaining: 5 - items.length,
       items: items.map(({ deletion, ...i }) => ({
         ...i,
+        ...(deletion ? { deletion: deletionProgress(db, deletion) } : {}),
         bytes: [
           i.disk,
           i.working,
