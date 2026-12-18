@@ -1,11 +1,10 @@
-import { budget } from './engine.mjs'
 import assert from 'node:assert/strict'
 import net from 'node:net'
 import { randomUUID } from 'node:crypto'
 import { store, item, add, verified } from './store.mjs'
-import { boot, save, stopped } from './engine.mjs'
+import { boot, save, stopped, budget } from './engine.mjs'
 import { upload, download } from './workspace.mjs'
-import { doctor, acquire, hash, guard, cmd } from './common.mjs'
+import { doctor, acquire, hash, guard } from './common.mjs'
 const [p, name, baseName] = process.argv.slice(2)
 const socket = '/private/tmp/sl-' + randomUUID() + '.sock',
   idle = 1800000
@@ -61,6 +60,8 @@ async function finish(reason) {
     socket: null,
     runner: null,
     reason,
+    lastActivity: new Date(last),
+    elapsedMs: Date.now() - Date.parse(it.startedAt),
   })
   server.close()
   release()
@@ -189,7 +190,13 @@ async function start() {
     })
   })
   await new Promise((resolve, reject) => server.once('error', reject).listen(socket, resolve))
-  const it = update({ state: 'running', session: vm.id, runner: pid })
+  const it = update({
+    state: 'running',
+    session: vm.id,
+    runner: pid,
+    startedAt: new Date(),
+    error: null,
+  })
   db.log(it)
   last = Date.now()
   timer = setInterval(async () => {

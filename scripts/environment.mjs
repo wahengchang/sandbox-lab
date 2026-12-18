@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import path from 'node:path'
 import net from 'node:net'
 import { fork } from 'node:child_process'
 import assert from 'node:assert/strict'
@@ -10,6 +11,8 @@ const [op, name, ...args] = process.argv.slice(2),
   p = project()
 async function main() {
   if (op === 'scan') return scan(name)
+  if (op === 'start') doctor()
+  if (op === 'import') args[0] = path.resolve(args[0])
   const db = store(p, op === 'start')
   if (op === 'list') {
     const items = db?.load().items || []
@@ -34,7 +37,6 @@ async function main() {
   assert(db, 'No managed workspace')
   if (op === 'recover') return recover(db, name, args[0])
   if (op === 'start') {
-    doctor()
     return new Promise((resolve, reject) => {
       const child = fork(import.meta.dirname + '/lifecycle.mjs', [p, name || '', ...args], {
         detached: true,
@@ -101,7 +103,10 @@ main()
   .then((result) => {
     if (op === 'delete') {
       const before = result.files.reduce((n, f) => n + fs.statSync(f).blocks * 512, 0)
-      for (const f of result.files) fs.unlinkSync(f)
+      for (const f of result.files) {
+        guard()
+        fs.unlinkSync(f)
+      }
       result.removedBytes = before
       store(p).log({ op, ...result })
     }

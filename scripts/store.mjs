@@ -35,6 +35,7 @@ export function store(p, init = false) {
     if (!init) return null
     guard()
     assert(!fs.existsSync(key), 'Missing registered workspace. Check project volume.')
+    fs.accessSync(p, fs.constants.W_OK)
     let exclude
     try {
       exclude = cmd(
@@ -48,6 +49,8 @@ export function store(p, init = false) {
       )
     } catch {}
     if (exclude) {
+      const relative = path.relative(cmd('git', '-C', p, 'rev-parse', '--show-toplevel'), p)
+      assert(!relative.startsWith('../'), 'Project is outside Git root')
       assert(!cmd('git', '-C', p, 'ls-files', '--', '.sandbox-lab'), 'Tracked workspace')
       mkdir(path.dirname(exclude))
       assert.equal(fs.realpathSync(path.dirname(exclude)), path.dirname(exclude))
@@ -58,6 +61,7 @@ export function store(p, init = false) {
           fs.constants.O_WRONLY |
           fs.constants.O_NOFOLLOW,
       })
+      cmd('git', '-C', p, 'check-ignore', '.sandbox-lab/state.json')
     }
     fs.mkdirSync(dir, { mode: 0o700 })
     for (const d of dirs) mkdir(dir + '/' + d)

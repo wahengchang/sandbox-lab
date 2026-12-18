@@ -24,7 +24,16 @@ export function atomic(f, data) {
 }
 export function guard() {
   const loc = os.homedir() + '/.config/mac-sandbox-lab/location.json'
-  if (!fs.existsSync(loc)) return null
+  if (!fs.existsSync(loc)) {
+    if (fs.existsSync(ready)) {
+      const saved = read(ready)
+      assert(
+        saved.config?.cache === home + '/cache',
+        'LAB_UNAVAILABLE: restore external cache binding',
+      )
+    }
+    return null
+  }
   const b = read(loc)
   const xml = cmd('/usr/sbin/diskutil', 'info', '-plist', b.volume_uuid)
   const v = JSON.parse(
@@ -48,7 +57,12 @@ export function guard() {
 export function config() {
   const lab = guard(),
     cache = lab ? lab + '/cache' : home + '/cache'
-  const qemu = cmd('/usr/bin/which', 'qemu-img')
+  let qemu
+  try {
+    qemu = cmd('/usr/bin/which', 'qemu-img')
+  } catch {
+    throw Error('qemu-img unavailable. Install QEMU or add its bin directory to PATH.')
+  }
   assert(
     process.platform === 'darwin' &&
       process.arch === 'arm64' &&
@@ -72,13 +86,27 @@ export function config() {
 }
 export const checks = ['image', 'boot', 'file', 'isolation', 'https', 'restore', 'cleanup']
 export function doctor() {
-  const expected = config(),
-    r = read(ready)
-  assert.deepEqual(r.config, expected, 'Configuration changed. Run install.mjs')
+  const expected = config()
+  assert(fs.existsSync(ready), 'Run install.mjs for the first-use checks')
+  const r = read(ready)
+  assert(
+    r.runtime.startsWith(home + '/runtime-') &&
+      r.cli === r.runtime + '/node_modules/.bin/gondolin' &&
+      r.imageID === imageID,
+    'Unexpected runtime or image. Run install.mjs',
+  )
+  assert(
+    JSON.stringify(r.config) === JSON.stringify(expected),
+    'Configuration changed. Run install.mjs',
+  )
   assert(
     checks.every((k) => r.checks[k]) &&
       fs.existsSync(r.cli) &&
-      fs.existsSync(expected.image + '/manifest.json'),
+      fs.existsSync(expected.image + '/manifest.json') &&
+      hash(expected.image + '/manifest.json') === manifestHash &&
+      Object.values(read(expected.image + '/manifest.json').assets).every((n) =>
+        fs.existsSync(expected.image + '/' + n),
+      ),
     'Incomplete readiness. Run install.mjs',
   )
   return r
@@ -86,11 +114,9 @@ export function doctor() {
 export function sdk(runtime) {
   return import(createRequire(runtime + '/package.json').resolve('@earendil-works/gondolin'))
 }
+const manifestHash = 'ec3be2b2d807030ecb223675a9b7d2c97b6392ddbb230286f3b38dc6969e9e75'
 export function verify(image) {
-  assert.equal(
-    hash(image + '/manifest.json'),
-    'ec3be2b2d807030ecb223675a9b7d2c97b6392ddbb230286f3b38dc6969e9e75',
-  )
+  assert.equal(hash(image + '/manifest.json'), manifestHash)
   const m = read(image + '/manifest.json')
   for (const [key, name] of Object.entries(m.assets)) {
     const f = image + '/' + name
@@ -100,7 +126,15 @@ export function verify(image) {
 }
 export function acquire() {
   const lock = '/private/tmp/sandbox-lab-machine-v1'
-  fs.mkdirSync(lock, { mode: 0o700 })
+  try {
+    fs.mkdirSync(lock, { mode: 0o700 })
+  } catch (e) {
+    if (e.code === 'EEXIST')
+      throw Error(
+        'Machine busy or previous shutdown unconfirmed. Check list and recovery instructions.',
+      )
+    throw e
+  }
   const token = randomUUID(),
     file = lock + '/owner'
   atomic(file, {

@@ -37,3 +37,17 @@ test('budget fails before boot on resource pressure', async (t) => {
   t.mock.method(fs, 'statfsSync', () => ({ bavail: 0, bsize: 1 }))
   assert.throws(() => budget('/'), /free/)
 })
+test('read-only and foreign directories are not adopted', () => {
+  const dir = fs.mkdtempSync(fs.realpathSync(os.tmpdir()) + '/readonly-')
+  try {
+    fs.chmodSync(dir, 0o500)
+    assert.throws(() => store(dir, true))
+    fs.chmodSync(dir, 0o700)
+    fs.mkdirSync(dir + '/.sandbox-lab')
+    assert.throws(() => store(dir, true))
+    assert.deepEqual(fs.readdirSync(dir + '/.sandbox-lab'), [])
+  } finally {
+    fs.chmodSync(dir, 0o700)
+    fs.rmSync(dir, { recursive: true })
+  }
+})
