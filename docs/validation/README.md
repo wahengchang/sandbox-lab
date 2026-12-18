@@ -5,16 +5,16 @@ Evidence was collected on macOS 26.6, Apple M2, Node 22.22.0 and Gondolin 0.14.0
 | Case | Evidence | Status |
 |---|---|---|
 | A00 | [Engine](00-engine.md) | PASS |
-| A01 | [Install](01-installation.md) | Local pass, clean Mac pending |
-| A02 | [Storage](02-storage.md) | Partial |
+| A01 | [Install](01-installation.md) | BLOCKED on a clean Mac, isolated HOME passed |
+| A02 | [Storage](02-storage.md) | PASS |
 | A03 | [Continuity](03-session.md) | PASS |
-| A04 | [Network](03-session.md) | Partial |
+| A04 | [Network](03-session.md) | PASS with simulated resolution and metadata cases |
 | A05 | [Copies](03-session.md) | PASS including simulated interruption |
 | A06 | [Persistence](04-lifecycle.md) | PASS |
-| A07 | [Quota](04-lifecycle.md) | Separate simultaneous race check pending |
-| A08 | [Preview](05-recovery.md) | Real timer pending |
-| A09 | [Recovery](05-recovery.md) | Partial |
-| A10 | [Independent skill](06-release.md) | Pending |
+| A07 | [Quota](04-lifecycle.md) | PASS |
+| A08 | [Preview](05-recovery.md) | PASS with real timer |
+| A09 | [Recovery](05-recovery.md) | PASS with injected failures |
+| A10 | [Independent skill](06-release.md) | PASS after independent retry |
 | A11 | [Legacy regression](06-release.md) | PASS |
 
 Run npm test. With the installed runtime, set LAB_NETWORK_TEST=1 for SDK policy checks. For the recovery fixture, set LAB_RECOVERY_PROJECT to a disposable directory and LAB_RECOVERY_CHECKPOINT to a known local checkpoint from this image. Run while no VM is active. It creates retained test disks for inspection.
