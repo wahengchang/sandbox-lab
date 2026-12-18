@@ -5,7 +5,7 @@ import { store, item, add, verified } from './store.mjs'
 import { boot, save, stopped, budget } from './engine.mjs'
 import { upload, download } from './workspace.mjs'
 import { doctor, acquire, hash, sessionDirectory } from './common.mjs'
-const [p, name, baseName] = process.argv.slice(2)
+const [p, name, baseName, browserOptions] = process.argv.slice(2)
 const socket = '/private/tmp/sl-' + randomUUID() + '.sock',
   idle = 1800000
 let db,
@@ -91,8 +91,17 @@ async function handle({ op, id, args }) {
   try {
     if (op === 'stop') return await finish('requested')
     if (op === 'session') return { session: vm.id, cli: r.cli, sessionsDir: sessionDirectory() }
-    if (op === 'import') return await upload(vm, ...args)
-    if (op === 'export') return await download(vm, db, args[0])
+    if (op === 'import' || op === 'export') {
+      // Only browser jobs opt in. Existing general-purpose transfers may be large.
+      const signal = browserOptions ? AbortSignal.timeout(45_000) : undefined
+      try {
+        if (op === 'import') return await upload(vm, args[0], args[1], signal)
+        return await download(vm, db, args[0], signal)
+      } catch (e) {
+        if (signal?.aborted) throw Error('Browser transfer timed out')
+        throw e
+      }
+    }
     if (op === 'revoke') {
       await revoke()
       return { revoked: true }
@@ -122,13 +131,31 @@ async function handle({ op, id, args }) {
 async function start() {
   process.umask(0o077)
   r = doctor()
-  db = store(p)
   release = acquire()
   budget(r.config.cache, p)
+  db = store(p, true)
   const working = 'environments/' + randomUUID() + '.qcow2'
   let base
   db.change((s) => {
     let it = s.items.find((x) => x.name === name)
+    const request = browserOptions ? JSON.parse(browserOptions) : null
+    if (request) {
+      const candidate = baseName ? s.items.find((x) => x.name === baseName) : it
+      assert(
+        ['cold', 'build', 'branch', 'resume'].includes(request.mode) &&
+          /^[0-9a-f-]{36}$/.test(request.token),
+        'Browser start precondition',
+      )
+      if (request.mode !== 'resume') assert(!it, 'Browser start precondition')
+      if (request.mode === 'resume' || request.mode === 'branch') {
+        assert(
+          candidate &&
+            candidate.id === request.expected?.id &&
+            candidate.hash === request.expected.hash,
+          'Browser start precondition',
+        )
+      }
+    }
     if (it) {
       assert(
         !baseName && it.kind === 'environment' && it.state === 'stopped',
@@ -149,6 +176,8 @@ async function start() {
         it.base = snap.id
       }
     }
+    if (request) it.browserJobToken = request.token
+    else delete it.browserJobToken
     Object.assign(it, {
       working,
       state: 'starting',

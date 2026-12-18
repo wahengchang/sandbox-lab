@@ -43,7 +43,8 @@ export function scan(source) {
   const data = { root, files, excluded, bytes }
   return { ...data, token: sha(JSON.stringify(data)) }
 }
-export async function upload(vm, source, token) {
+export async function upload(vm, source, token, signal) {
+  signal?.throwIfAborted()
   const m = scan(source)
   assert(m.token === token && m.files.length, 'Run scan and review the exact list first')
   const dest = '/workspace/import-' + randomUUID()
@@ -51,25 +52,43 @@ export async function upload(vm, source, token) {
     const f = path.resolve(path.dirname(m.root), file.name),
       target = dest + '/' + file.name
     assert.equal(fs.realpathSync(f), f)
-    await vm.fs.mkdir(path.dirname(target), { recursive: true })
-    const input = fs.createReadStream(f, { flags: fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW })
-    await vm.fs.writeFile(target, input)
-    if (file.mode) assert.equal((await vm.exec(['chmod', '700', target])).exitCode, 0)
-    assert.equal((await vm.exec(['sha256sum', target])).stdout.slice(0, 64), file.hash)
+    await vm.fs.mkdir(path.dirname(target), { recursive: true, signal })
+    // Gondolin may wait for all execs to exit before consuming its async iterable.
+    // Delay opening the host file until it actually claims the transfer slot.
+    async function* contents() {
+      signal?.throwIfAborted()
+      const input = fs.createReadStream(f, {
+        flags: fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW,
+        signal,
+      })
+      try {
+        yield* input
+      } finally {
+        input.destroy()
+      }
+    }
+    await vm.fs.writeFile(target, contents(), { signal })
+    signal?.throwIfAborted()
+    if (file.mode) assert.equal((await vm.exec(['chmod', '700', target], { signal })).exitCode, 0)
+    assert.equal((await vm.exec(['sha256sum', target], { signal })).stdout.slice(0, 64), file.hash)
   }
   return { dest, bytes: m.bytes, count: m.files.length }
 }
-export async function download(vm, db, source) {
+export async function download(vm, db, source, signal) {
+  signal?.throwIfAborted()
   guard()
   db.load()
   assert(path.isAbsolute(source) && path.normalize(source) === source)
-  const meta = await vm.exec([
-    'sh',
-    '-ec',
-    'test -f "$1"; test "$(realpath "$1")" = "$1"; stat -c %s "$1"; sha256sum "$1"',
-    'sh',
-    source,
-  ])
+  const meta = await vm.exec(
+    [
+      'sh',
+      '-ec',
+      'test -f "$1"; test "$(realpath "$1")" = "$1"; stat -c %s "$1"; sha256sum "$1"',
+      'sh',
+      source,
+    ],
+    { signal },
+  )
   assert.equal(meta.exitCode, 0, meta.stderr)
   const [length, digest] = meta.stdout.split(/\s+/)
   const available = fs.statfsSync(db.dir)
@@ -84,7 +103,7 @@ export async function download(vm, db, source) {
   const h = createHash('sha256')
   try {
     await pipeline(
-      await vm.fs.readFileStream(source),
+      await vm.fs.readFileStream(source, { signal }),
       new Transform({
         transform(chunk, enc, cb) {
           size += chunk.length
@@ -93,8 +112,10 @@ export async function download(vm, db, source) {
         },
       }),
       fs.createWriteStream(tmp, { flags: 'wx', mode: 0o600 }),
+      { signal },
     )
     assert(size === +length && h.digest('hex') === digest, 'Truncated or changed file')
+    signal?.throwIfAborted()
     guard()
     db.load()
     fs.linkSync(tmp, dest)

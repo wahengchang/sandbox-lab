@@ -11,9 +11,11 @@ const [op, name, ...args] = process.argv.slice(2),
   p = project()
 async function main() {
   if (op === 'scan') return scan(name)
-  if (op === 'start') doctor()
+  const starting = op === 'start' || op === 'browser-start'
+  if (op === 'browser-start') assert(args.length === 2 && args[1], 'Browser start precondition')
+  if (starting) doctor()
   if (op === 'import') args[0] = path.resolve(args[0])
-  const db = store(p, op === 'start')
+  const db = starting ? null : store(p)
   if (op === 'list') {
     const items = db?.load().items || []
     return {
@@ -34,11 +36,10 @@ async function main() {
       })),
     }
   }
-  assert(db, 'No managed workspace')
-  if (op === 'recover') return recover(db, name, args[0])
-  if (op === 'start') {
+  if (starting) {
+    const options = op === 'browser-start' ? args : args.slice(0, 1)
     return new Promise((resolve, reject) => {
-      const child = fork(import.meta.dirname + '/lifecycle.mjs', [p, name || '', ...args], {
+      const child = fork(import.meta.dirname + '/lifecycle.mjs', [p, name || '', ...options], {
         detached: true,
         stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
       })
@@ -52,12 +53,16 @@ async function main() {
       })
     })
   }
+  assert(db, 'No managed workspace')
+  if (op === 'recover') return recover(db, name, args[0])
   if (op === 'snapshot' || op === 'delete')
     return db.change((s) => {
       const it = item(s, name)
       assert(it.state === 'stopped', 'Must be stopped')
       if (op === 'snapshot') {
         assert(it.kind === 'environment')
+        if (args.length > 1)
+          assert(it.id === args[1] && it.hash === args[2], 'Snapshot source changed')
         const snap = add(s, args[0], 'snapshot')
         snap.disk = 'checkpoints/' + snap.id + '.qcow2'
         fs.copyFileSync(
@@ -81,6 +86,8 @@ async function main() {
     })
   const it = item(db.load(), name)
   assert(it.state === 'running', 'Session unavailable. Check list and recover if needed.')
+  const expected = process.env.SANDBOX_LAB_EXPECT_SESSION
+  if (expected) assert.equal(it.session, expected, 'Browser session changed')
   const request = JSON.stringify({ op, args, id: it.session })
   return new Promise((resolve, reject) => {
     let data = ''
