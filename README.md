@@ -42,7 +42,7 @@ From a writable project directory, ask your agent:
 
 > Reopen trial, edit the heading and start the preview again.
 
-See the [walkthrough](examples/two-rounds.md) and [command reference](references/commands.md).
+See the [walkthrough](examples/two-rounds.md), [command reference](references/commands.md), and [glossary](docs/glossary.md).
 
 ## Speed up fixed browser benchmarks
 
