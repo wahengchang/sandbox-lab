@@ -20,8 +20,8 @@ export function store(p, init = false) {
   const dirs = ['environments', 'checkpoints', 'artifacts', 'logs', 'tmp']
   const sign = (s) =>
     createHmac('sha256', fs.readFileSync(key)).update(JSON.stringify(s)).digest('hex')
-  function write(s) {
-    guard()
+  function write(s, checkStorage = guard) {
+    checkStorage()
     validate()
     atomic(file, { ...s, mac: sign(s) })
   }
@@ -77,21 +77,38 @@ export function store(p, init = false) {
     assert(s.project === p && sign(s) === mac, 'Untrusted project index')
     return s
   }
-  function change(fn) {
-    guard()
+  function withIndex(fn, checkStorage = guard, owner) {
+    checkStorage()
     const lock = dir + '/index.lock'
-    fs.mkdirSync(lock)
     try {
-      const s = load(),
-        r = fn(s)
-      write(s)
-      return r
+      fs.mkdirSync(lock)
+    } catch (error) {
+      if (error.code === 'EEXIST') throw Error('Project index lock is held', { cause: error })
+      throw error
+    }
+    const created = fs.lstatSync(lock)
+    const receipt = lock + '/owner.json'
+    try {
+      if (owner) fs.writeFileSync(receipt, JSON.stringify(owner), { flag: 'wx', mode: 0o600 })
+      const s = load()
+      return fn(s, () => write(s, checkStorage))
     } finally {
-      fs.rmdirSync(lock)
+      const current = fs.lstatSync(lock, { throwIfNoEntry: false })
+      if (current?.isDirectory() && current.dev === created.dev && current.ino === created.ino) {
+        if (owner && fs.existsSync(receipt)) fs.unlinkSync(receipt)
+        fs.rmdirSync(lock)
+      }
     }
   }
-  function log(data) {
-    guard()
+  function change(fn) {
+    return withIndex((s, commit) => {
+      const result = fn(s)
+      commit()
+      return result
+    })
+  }
+  function log(data, checkStorage = guard) {
+    checkStorage()
     validate()
     atomic(dir + '/logs/' + Date.now() + '-' + randomUUID() + '.json', { at: new Date(), ...data })
   }
@@ -105,12 +122,37 @@ export function store(p, init = false) {
     )
     return f
   }
-  return { dir, load, change, disk, log }
+  return { dir, load, change, disk, log, withIndex }
 }
 export function item(s, name) {
   const it = s.items.find((x) => x.name === name)
   assert(it, 'Unknown environment or snapshot')
   return it
+}
+export function launchSource(state, name, baseName, request) {
+  const existing = state.items.find((entry) => entry.name === name)
+  const snapshot = baseName ? item(state, baseName) : null
+  if (request) {
+    assert(
+      ['cold', 'build', 'branch', 'resume'].includes(request.mode) &&
+        /^[0-9a-f-]{36}$/.test(request.token),
+      'Browser start precondition',
+    )
+    if (request.mode !== 'resume') assert(!existing, 'Browser start precondition')
+    if (request.mode === 'resume' || request.mode === 'branch') {
+      const source = snapshot || existing
+      assert(
+        source && source.state === 'stopped' &&
+          source.id === request.expected?.id && source.hash === request.expected.hash,
+        'Browser start precondition',
+      )
+    }
+  }
+  if (existing)
+    assert(!baseName && existing.kind === 'environment' && existing.state === 'stopped', 'Cannot start in this state')
+  if (snapshot)
+    assert(snapshot.kind === 'snapshot' && snapshot.state === 'stopped', 'Snapshot is unavailable')
+  return { existing, snapshot }
 }
 export function add(s, name, kind = 'environment') {
   assert(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/.test(name || ''), 'Invalid name')

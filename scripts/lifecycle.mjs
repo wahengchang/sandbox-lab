@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import net from 'node:net'
 import { randomUUID } from 'node:crypto'
-import { store, item, add, verified } from './store.mjs'
+import { store, item, add, verified, launchSource } from './store.mjs'
 import { boot, save, stopped, budget } from './engine.mjs'
 import { upload, download } from './workspace.mjs'
 import { doctor, acquire, hash, sessionDirectory } from './common.mjs'
@@ -137,44 +137,18 @@ async function start() {
   const working = 'environments/' + randomUUID() + '.qcow2'
   let base
   db.change((s) => {
-    let it = s.items.find((x) => x.name === name)
     const request = browserOptions ? JSON.parse(browserOptions) : null
-    if (request) {
-      const candidate = baseName ? s.items.find((x) => x.name === baseName) : it
-      assert(
-        ['cold', 'build', 'branch', 'resume'].includes(request.mode) &&
-          /^[0-9a-f-]{36}$/.test(request.token),
-        'Browser start precondition',
+    const { existing, snapshot } = launchSource(s, name, baseName, request)
+    const it = existing || add(s, name)
+    if (it.disk) base = verified(db, it)
+    else if (it.base)
+      base = verified(
+        db,
+        s.items.find((x) => x.id === it.base),
       )
-      if (request.mode !== 'resume') assert(!it, 'Browser start precondition')
-      if (request.mode === 'resume' || request.mode === 'branch') {
-        assert(
-          candidate &&
-            candidate.id === request.expected?.id &&
-            candidate.hash === request.expected.hash,
-          'Browser start precondition',
-        )
-      }
-    }
-    if (it) {
-      assert(
-        !baseName && it.kind === 'environment' && it.state === 'stopped',
-        'Cannot start in this state',
-      )
-      if (it.disk) base = verified(db, it)
-      else if (it.base)
-        base = verified(
-          db,
-          s.items.find((x) => x.id === it.base),
-        )
-    } else {
-      it = add(s, name)
-      if (baseName) {
-        const snap = item(s, baseName)
-        assert(snap.kind === 'snapshot')
-        base = verified(db, snap)
-        it.base = snap.id
-      }
+    if (snapshot) {
+      base = verified(db, snapshot)
+      it.base = snapshot.id
     }
     if (request) it.browserJobToken = request.token
     else delete it.browserJobToken

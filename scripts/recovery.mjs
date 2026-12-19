@@ -11,18 +11,24 @@ export function unused(file) {
     encoding: 'utf8',
     timeout: 5000,
   })
+  if (result.error?.code === 'ETIMEDOUT') throw Error('Disk open-file check timed out')
+  if (result.error || result.signal || result.stderr) throw Error('Disk open-file check failed')
+  if (result.stdout && /^[0-9]+(?:\n[0-9]+)*\n?$/.test(result.stdout))
+    throw Error('Disk is open')
   assert(result.status === 1 && !result.stdout && !result.stderr, 'Cannot prove disk is closed')
 }
+function recoverable(it, id) {
+  assert(it.state !== 'deleting', 'Deletion pending. Retry delete with the original ID.')
+  assert(it.id === id && it.state !== 'stopped' && it.kind === 'environment', 'Check environment and ID')
+}
 export async function recover(db, name, id) {
+  recoverable(item(db.load(), name), id)
   guard()
   const r = doctor(),
     g = await sdk(r.runtime)
   const result = db.change((s) => {
     const it = item(s, name)
-    assert(
-      it.id === id && it.state !== 'stopped' && it.kind === 'environment',
-      'Check environment and ID',
-    )
+    recoverable(it, id)
     stopped(it.manager)
     stopped(it.runner)
     assert(!it.session || !cmd(r.cli, 'list').includes(it.session), 'Session still live')
