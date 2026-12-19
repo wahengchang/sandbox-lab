@@ -2,22 +2,24 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
 import { failure, mkdir } from './common.mjs'
 export const clis = ['agy', 'opencode', 'codex', 'claude']
 const defaultModels = { agy: 'gemini-4-hydrogen-low', claude: 'sonnet' }
 const codexSubcommands = ['resume', 'fork', 'review', 'help']
 const baseEnv = ['PATH', 'LANG', 'LC_ALL', 'TERM', 'TMPDIR', 'USER', 'LOGNAME']
 const claudeEnv = ['HOME', 'CLAUDE_CONFIG_DIR']
+const vmGuide = (name) =>
+  `You work inside the Linux VM "${name}". Run every command only through the helper "sandbox-vm", for example: sandbox-vm uname -m . ` +
+  'Never run commands on this Mac. Keep files under /workspace in the VM. Task: '
+const shimPath = path.join(import.meta.dirname, 'vm-shim.mjs')
+const quote = (v) => "'" + String(v).replaceAll("'", "'\\''") + "'"
 const xdg = (run) => ({
   XDG_CONFIG_HOME: run + '/cfg',
   XDG_DATA_HOME: run + '/data',
   XDG_STATE_HOME: run + '/state',
   XDG_CACHE_HOME: run + '/cache',
 })
-export function workerRoot(root) {
-  return path.resolve(root || process.env.SANDBOX_LAB_WORKERS || os.homedir() + '/.sandbox-lab-workers')
-}
 function checkTask(task, cli) {
   assert(typeof task === 'string' && task.trim(), 'WORKER_TASK: task is required')
   assert(!task.startsWith('-'), 'WORKER_TASK: task must not start with a dash')
@@ -41,7 +43,7 @@ const inside = (parent, child) => {
 }
 // Pure: describes the isolated launch without touching the filesystem.
 // run is a fresh per-run directory and cwd a fresh empty working directory.
-export function plan({ cli, task, model, root, authHome = os.homedir(), run, cwd, env = process.env }) {
+export function plan({ cli, task, model, authHome = os.homedir(), run, cwd, env = process.env, vm, node = process.execPath }) {
   assert(clis.includes(cli), 'WORKER_CLI: choose one of ' + clis.join(', '))
   checkTask(task, cli)
   model ??= defaultModels[cli]
@@ -53,10 +55,32 @@ export function plan({ cli, task, model, root, authHome = os.homedir(), run, cwd
   assert(!inside(run, cwd) && !inside(cwd, run), 'WORKER_DIRS: run and cwd must be separate')
   const keep = cli === 'claude' ? [...baseEnv, ...claudeEnv] : baseEnv
   const clean = Object.fromEntries(keep.filter((k) => env[k] !== undefined).map((k) => [k, env[k]]))
-  const out = { cli, cwd, dirs: [], links: [], requires: [] }
+  const out = { cli, cwd, dirs: [], links: [], files: [] }
+  if (vm) {
+    assert(vm.name && vm.id && vm.project && vm.home, 'WORKER_VM: name, id, project and home are required')
+    // The bound values live in the wrapper, not in the worker's environment.
+    const bound = {
+      SANDBOX_LAB_VM_NAME: vm.name,
+      SANDBOX_LAB_VM_ID: vm.id,
+      SANDBOX_LAB_PROJECT: vm.project,
+      SANDBOX_LAB_VM_HOME: vm.home,
+      ...(vm.config ? { SANDBOX_LAB_CONFIG: vm.config } : {}),
+    }
+    const vars = Object.entries(bound).map(([k, v]) => `${k}=${quote(v)}`).join(' ')
+    out.dirs.push(run + '/bin')
+    out.files.push({
+      to: run + '/bin/sandbox-vm',
+      mode: 0o755,
+      content: `#!/bin/sh\nexec /usr/bin/env ${vars} ${quote(node)} ${quote(shimPath)} "$@"\n`,
+    })
+    clean.PATH = run + '/bin' + (clean.PATH ? ':' + clean.PATH : '')
+  }
+  const prompt = vm ? vmGuide(vm.name) + task : task
   if (cli === 'agy') {
-    const home = workerRoot(root) + '/agy-home'
-    out.requires.push({ dir: home, error: 'WORKER_LOGIN: run "login agy" once first' })
+    // AGY only reads a file token when it believes it runs in an SSH session; otherwise it uses the Keychain.
+    const token = authHome + '/.gemini/antigravity-cli/antigravity-oauth-token'
+    out.dirs.push(run + '/home/.gemini/antigravity-cli')
+    out.links.push({ from: token, to: run + '/home/.gemini/antigravity-cli/antigravity-oauth-token' })
     return {
       ...out,
       command: 'agy',
@@ -67,9 +91,14 @@ export function plan({ cli, task, model, root, authHome = os.homedir(), run, cwd
         '--model',
         model,
         '-p',
-        task,
+        prompt,
       ],
-      env: { ...clean, HOME: home },
+      env: {
+        ...clean,
+        HOME: run + '/home',
+        SSH_CONNECTION: '127.0.0.1 1 127.0.0.1 22',
+        SSH_CLIENT: '127.0.0.1 1 22',
+      },
     }
   }
   if (cli === 'claude')
@@ -85,7 +114,8 @@ export function plan({ cli, task, model, root, authHome = os.homedir(), run, cwd
         '--no-session-persistence',
         '--model',
         model,
-        task,
+        ...(vm ? ['--allowedTools=Bash(sandbox-vm:*)'] : []),
+        prompt,
       ],
       env: clean,
     }
@@ -96,7 +126,7 @@ export function plan({ cli, task, model, root, authHome = os.homedir(), run, cwd
     return {
       ...out,
       command: 'codex',
-      args: ['exec', '--ephemeral', '--skip-git-repo-check', ...(model ? ['-m', model] : []), task],
+      args: ['exec', '--ephemeral', '--skip-git-repo-check', ...(vm ? ['-s', 'danger-full-access'] : []), ...(model ? ['-m', model] : []), prompt],
       env: { ...clean, HOME: run + '/home', CODEX_HOME: run + '/codex', ...xdg(run) },
     }
   }
@@ -106,20 +136,12 @@ export function plan({ cli, task, model, root, authHome = os.homedir(), run, cwd
   return {
     ...out,
     command: 'opencode',
-    args: ['run', '--pure', '-m', model, task],
+    args: ['run', '--pure', '-m', model, prompt],
     env: { ...clean, HOME: run + '/home', ...xdg(run) },
   }
 }
 // Read-only prerequisite checks. Nothing is created here.
 function verify(p) {
-  for (const { dir, error } of p.requires) {
-    const s = fs.lstatSync(dir, { throwIfNoEntry: false })
-    assert(s?.isDirectory(), error)
-    assert(
-      s.uid === process.getuid() && !(s.mode & 0o022),
-      'WORKER_LOGIN: ' + dir + ' must be owned by you and not group or world writable',
-    )
-  }
   for (const { from } of p.links) {
     const s = fs.statSync(from, { throwIfNoEntry: false })
     assert(s?.isFile(), 'WORKER_AUTH: missing credential file for ' + p.cli)
@@ -128,6 +150,7 @@ function verify(p) {
 function prepare(p) {
   for (const dir of p.dirs) mkdir(dir)
   for (const { from, to } of p.links) fs.symlinkSync(from, to)
+  for (const { to, mode, content } of p.files) fs.writeFileSync(to, content, { mode })
 }
 const removeAll = (dirs) => {
   for (const d of dirs) {
@@ -214,34 +237,10 @@ export async function launch(
     })
   })
 }
-export async function login(cli, { root, stdio = 'inherit' } = {}) {
-  assert(cli === 'agy', 'WORKER_LOGIN: only agy needs a one-time worker login')
-  const home = workerRoot(root) + '/agy-home'
-  const existed = fs.existsSync(home)
-  mkdir(home)
-  verify({ requires: [{ dir: home, error: 'WORKER_LOGIN: unusable worker home' }], links: [] })
-  const env = Object.fromEntries(
-    baseEnv.filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]),
-  )
-  const child = spawn('agy', ['login', '--no-browser'], { env: { ...env, HOME: home }, stdio })
-  const undo = () => {
-    if (!existed) removeAll([home])
-  }
-  return new Promise((resolve, reject) => {
-    child.once('error', (e) => {
-      undo()
-      reject(e)
-    })
-    child.once('close', (code) => {
-      if (code !== 0) undo()
-      resolve({ code })
-    })
-  })
-}
 export function parse(argv) {
   const [op, cli, ...rest] = argv
   const o = { op, cli, flags: {} }
-  const known = new Set(['task', 'model', 'timeout', 'root'])
+  const known = new Set(['task', 'model', 'timeout', 'vm'])
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]
     if (a === '--keep' || a === '--dry-run') o.flags[a.slice(2)] = true
@@ -254,17 +253,18 @@ export function parse(argv) {
 }
 async function main() {
   const { op, cli, flags } = parse(process.argv.slice(2))
-  if (op === 'login') {
-    assert(
-      Object.keys(flags).every((k) => k === 'root'),
-      'WORKER_ARGS: login accepts only --root',
-    )
-    const { code } = await login(cli, { root: flags.root })
-    process.exitCode = code ?? 1
-    return
+  assert(op === 'run', 'WORKER_ARGS: usage: run <agy|opencode|codex|claude> --task TEXT')
+  const options = { cli, task: flags.task, model: flags.model }
+  if (flags.vm !== undefined) {
+    assert(flags.vm.trim(), 'WORKER_VM: VM name is required')
+    const project = process.env.SANDBOX_LAB_PROJECT
+    assert(project, 'WORKER_VM: set SANDBOX_LAB_PROJECT to the project that owns the VM')
+    const lab = path.join(import.meta.dirname, 'environment.mjs')
+    const list = JSON.parse(execFileSync(process.execPath, [lab, 'list'], { env: process.env, encoding: 'utf8' }))
+    const entry = list.items.find((i) => i.name === flags.vm)
+    assert(entry?.state === 'running', 'WORKER_VM: VM ' + flags.vm + ' is not running')
+    options.vm = { name: entry.name, id: entry.id, project: list.project, home: os.homedir(), config: process.env.SANDBOX_LAB_CONFIG }
   }
-  assert(op === 'run', 'WORKER_ARGS: usage: run|login <agy|opencode|codex|claude> --task TEXT')
-  const options = { cli, task: flags.task, model: flags.model, root: flags.root }
   const timeoutSeconds = flags.timeout === undefined ? undefined : Number(flags.timeout)
   assert(
     timeoutSeconds === undefined ||
