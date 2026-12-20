@@ -23,6 +23,8 @@ Use `branch` for fresh work from a verified same-project browser snapshot, `resu
 
 In each worker shell, export the dispatched `projectRef` as `SANDBOX_LAB_PROJECT`. Check it against the `project` returned by `list` before writing a job. Run once per job. The runner owns startup, exports and shutdown. Report the final state, `stopState`, verified paths, failures and remaining slots. Keep disks by default. On failure, use the job ID to check status and follow [recovery](references/troubleshooting.md) if saving is uncertain.
 
+To launch an isolated external AI worker, read [worker launcher](references/worker-launch.md).
+
 ## Start or resume an ordinary session
 
 ```sh
