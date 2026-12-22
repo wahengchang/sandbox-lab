@@ -72,3 +72,7 @@ Close active work before updating. Run install.mjs again if doctor requests veri
 Run `npm test` on macOS with Node available. See [validation](docs/validation/README.md) for integration fixtures. The product delegates ordinary commands to the pinned official CLI and uses SDK hooks for disk, HTTP and preview control. It has no separate global CLI or login service.
 
 [MIT](LICENSE). The skill downloads dependencies separately. Gondolin and its krun runner declare Apache-2.0. QEMU and the Linux image have separate upstream licenses and are not distributed here.
+
+## Managed skill updates
+
+On Macs enrolled in sync-helper, M2 checks GitHub main every five minutes. Each Mac installs the pinned Codex skill locally and stages locked npm dependencies. Local edits pause that target for review. Machine-specific configuration, VM images, disks and saved sessions stay on their original Mac. Run the first-use checks on each new host before starting a VM.
