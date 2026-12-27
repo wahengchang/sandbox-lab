@@ -85,7 +85,11 @@ npm test
 
 ## Safety checks
 
-The CLI tests verify wrong IDs, running entries, referenced snapshots, signatures, path escapes, links, modifications, real open files, tool errors, and high or unreadable pressure. They preserve a file replaced during staging and staged files whose directory was later replaced. A changed UUID and a directory shadow after unlink both fail closed. The same lifecycle preconditions reject a deleting source for ordinary and browser starts. A real CLI test also deletes a snapshot.
+The CLI tests verify wrong IDs, running entries, referenced snapshots, signatures, path escapes, links, modifications, real open files, and tool errors. They preserve a file replaced during staging and staged files whose directory was later replaced. A changed UUID and a directory shadow after unlink both fail closed. The same lifecycle preconditions reject a deleting source for ordinary and browser starts. A real CLI test also deletes a snapshot.
+
+The macOS `kern.memorystatus_vm_pressure_level` sysctl converts the internal kernel enum to userspace flags. These flags are `1` for normal, `2` for warning, and `4` for critical. [XNU sysctl handler](https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/bsd/kern/kern_memorystatus_notify.c#L1884-L1912), [enum conversion](https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/bsd/kern/kern_memorystatus_notify.c#L1775-L1805), and [userspace flag values](https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/bsd/sys/event_private.h#L298-L307).
+
+The CLI tests inject normal and warning readings and verify deletion completes. Critical, unknown, and unreadable readings leave the signed index and disks intact. A warning-to-critical change after the first disk is staged leaves a resumable deletion, which completes when a retry reads warning.
 
 A fixture trace verifies that a flushed signed index write precedes the first disk rename. Real SIGKILL of the fixture child covers stops before and after intent publication, after staging, after publishing unlink intent, after unlinking the first file and after the final index commit. The tests release only their locks after verifying the recorded owner exited. Concurrent resumes deliberately overlap in both phases and finish exactly once, including when the finished name is reused. A process stop after the final commit can leave an empty staging directory.
 

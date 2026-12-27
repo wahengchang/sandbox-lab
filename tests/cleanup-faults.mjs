@@ -89,7 +89,10 @@ fs.unlinkSync = function (file) {
 child.execFileSync = function (command, args, ...other) {
   if (command === '/usr/sbin/sysctl' && args.includes('kern.memorystatus_vm_pressure_level')) {
     if (fault === 'pressure-unreadable') throw Error('Injected pressure read failure')
-    if (fault === 'pressure' || (fault === 'pressure-after-stage' && staged)) return '4'
+    if (fault === 'pressure-critical' || (fault === 'pressure-after-stage' && staged)) return '4'
+    if (fault === 'pressure-unknown') return '3'
+    if (fault === 'pressure-warning' || fault === 'pressure-after-stage') return '2'
+    return '1'
   }
   const result = exec.call(this, command, args, ...other)
   if (fault === 'wrong-volume' && command === '/usr/bin/plutil' && typeof result !== 'string') {

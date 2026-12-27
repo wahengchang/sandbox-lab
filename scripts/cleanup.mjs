@@ -9,7 +9,16 @@ import { unused } from './recovery.mjs'
 import { item } from './store.mjs'
 
 function pressure() {
-  assert.equal(cmd('/usr/sbin/sysctl', '-n', 'kern.memorystatus_vm_pressure_level'), '1', 'Memory pressure: retry deletion later')
+  let level
+  try {
+    level = cmd('/usr/sbin/sysctl', '-n', 'kern.memorystatus_vm_pressure_level')
+  } catch (error) {
+    throw Error('Memory pressure could not be read from sysctl. Retry deletion when it is available.', { cause: error })
+  }
+  // XNU exports NOTE_MEMORYSTATUS_PRESSURE_* flags through this sysctl.
+  if (level === '1' || level === '2') return
+  if (level === '4') throw Error('Memory pressure is critical (red). Retry deletion when it is green or yellow.')
+  throw Error(`Memory pressure returned an unknown level (${JSON.stringify(level)}). Retry deletion when it is green or yellow.`)
 }
 
 function directory(file) {
