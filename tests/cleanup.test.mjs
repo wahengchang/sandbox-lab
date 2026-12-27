@@ -34,7 +34,7 @@ function fixture() {
   })
   const env = { ...process.env, SANDBOX_LAB_PROJECT: project }
   function call(args, fault) {
-    return spawnSync(process.execPath, [...(fault ? ['--import', failureFixture] : []), cli, ...args], {
+    return spawnSync(process.execPath, ['--import', failureFixture, cli, ...args], {
       env: { ...env, LAB_TEST_CLEANUP_FAULT: fault }, encoding: 'utf8', timeout: 15000,
     })
   }
@@ -50,7 +50,7 @@ function fixture() {
   return { db, entry, env, call, remove, assertKept }
 }
 
-test('delete flushes intent before staging and preserves unrelated disks and exports', () => {
+test('delete at normal pressure flushes intent before staging and preserves unrelated disks and exports', () => {
   const f = fixture()
   const result = f.remove('verify-write-order')
   assert.equal(result.status, 0, result.stderr)
@@ -59,6 +59,17 @@ test('delete flushes intent before staging and preserves unrelated disks and exp
   assert.equal(reply.files.length, 3)
   assert(reply.files.every((file) => !fs.existsSync(file)))
   assert(reply.removedBytes > 0)
+  f.assertKept()
+})
+
+test('delete at warning pressure removes all target disks', () => {
+  const f = fixture()
+  const result = f.remove('pressure-warning')
+  assert.equal(result.status, 0, result.stderr)
+  const reply = JSON.parse(result.stdout)
+  assert.equal(reply.removed, f.entry.id)
+  assert.equal(reply.files.length, 3)
+  assert(reply.files.every((file) => !fs.existsSync(file)))
   f.assertKept()
 })
 
@@ -97,7 +108,7 @@ test('file content, symbolic links, hard links, path escapes and bad index signa
   assert.equal(fs.readFileSync(file, 'utf8'), 'current')
 })
 
-test('open files, tool errors and high or unreadable pressure fail closed', () => {
+test('open files and tool errors fail closed', () => {
   const { db, entry, remove } = fixture()
   const before = db.load()
   const fd = fs.openSync(db.disk(entry.disk), 'r')
@@ -108,23 +119,55 @@ test('open files, tool errors and high or unreadable pressure fail closed', () =
   }
   assert.match(remove('lsof-timeout').stderr, /timed out/)
   assert.match(remove('lsof-failure').stderr, /check failed/)
-  assert.match(remove('pressure').stderr, /Memory pressure/)
-  assert.match(remove('pressure-unreadable').stderr, /pressure read failure/)
   assert.deepEqual(db.load(), before)
 })
 
-test('a new UUID cannot resume on a different volume and pressure exits without a lock', () => {
+test('critical, unknown and unreadable pressure refuse deletion before writing', () => {
+  const { db, entry, remove } = fixture()
+  const index = path.join(db.dir, 'state.json')
+  const before = fs.readFileSync(index)
+  const indexIdentity = fs.statSync(index, { bigint: true })
+  for (const [fault, message] of [
+    ['pressure-critical', /critical \(red\)/],
+    ['pressure-unknown', /unknown level/],
+    ['pressure-unreadable', /could not be read from sysctl/],
+  ]) {
+    const result = remove(fault)
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(JSON.parse(result.stderr).error, message)
+    assert.deepEqual(fs.readFileSync(index), before)
+    const stat = fs.statSync(index, { bigint: true })
+    assert.equal(stat.ino, indexIdentity.ino)
+    assert.equal(stat.mtimeNs, indexIdentity.mtimeNs)
+    assert(!fs.existsSync(path.join(db.dir, 'index.lock')))
+    assert.deepEqual(fs.readdirSync(path.join(db.dir, 'tmp')), [])
+    for (const file of [entry, ...entry.history, ...entry.rescued])
+      assert.equal(digest(fs.readFileSync(db.disk(file.disk))), file.hash)
+  }
+})
+
+test('red pressure during staging pauses safely and deletion resumes at yellow on the original volume', () => {
   const f = fixture()
-  assert.match(f.remove('pressure-after-stage').stderr, /Deletion pending.*Memory pressure/)
+  const interrupted = f.remove('pressure-after-stage')
+  assert.equal(interrupted.status, 1, interrupted.stderr)
+  assert.match(JSON.parse(interrupted.stderr).error, /Deletion pending.*critical \(red\)/)
   assert(!fs.existsSync(path.join(f.db.dir, 'index.lock')))
   const before = f.db.load()
+  assert.equal(before.items[0].state, 'deleting')
   const progress = JSON.parse(f.call(['list']).stdout).items[0].deletion
   assert.equal(progress.phase, 'staging')
+  assert.deepEqual(progress.completed, [])
   assert.deepEqual(progress.staged, [f.entry.disk])
   assert.deepEqual(progress.unverified, [...f.entry.history, ...f.entry.rescued].map((record) => record.disk))
+  const stage = path.join(f.db.dir, 'tmp', 'delete-' + before.items[0].deletion.token)
+  assert.equal(digest(fs.readFileSync(path.join(stage, '0.qcow2'))), f.entry.hash)
+  for (const file of [...f.entry.history, ...f.entry.rescued])
+    assert.equal(digest(fs.readFileSync(f.db.disk(file.disk))), file.hash)
   assert.match(f.remove('wrong-volume').stderr, /Reconnect the original cleanup volume/)
   assert.deepEqual(f.db.load(), before)
-  assert.equal(f.remove().status, 0)
+  const resumed = f.remove('pressure-warning')
+  assert.equal(resumed.status, 0, resumed.stderr)
+  assert.equal(JSON.parse(resumed.stdout).removed, f.entry.id)
   f.assertKept()
 })
 
