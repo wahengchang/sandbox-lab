@@ -21,6 +21,8 @@ Evidence was collected on macOS 26.6, Apple M2, Node 22.22.0 and Gondolin 0.14.0
 
 Run npm test. With the installed runtime, set LAB_NETWORK_TEST=1 for SDK policy checks. For the recovery fixture, set LAB_RECOVERY_PROJECT to a disposable directory and LAB_RECOVERY_CHECKPOINT to a known local checkpoint from this image. Run while no VM is active. It creates retained test disks for inspection.
 
+For offline recovery regression tests, use an isolated home and Sandbox Lab configuration directory. Set `LAB_RECOVERY_QEMU` to a verified qemu-img executable and `LAB_RECOVERY_RUNTIME` to a directory with the pinned dependencies from `npm ci`. Run `node --test tests/recovery-integrity.test.mjs` or include these variables with `npm test`. The suite uses synthetic disks and a fixture machine lock. It exercises native QEMU checks and comparisons, pinned SDK checkpoint readback, a terminated staging process, and simulated interruption during lock release.
+
 The low-level engine experiment requires an isolated host with no other VM. Supply LAB_TEST_DIR, GONDOLIN_GUEST_DIR, GONDOLIN_CLI, and an absolute LAB_GUARD executable that checks the test volume and exits nonzero if unavailable. Run node tests/engine.mjs with the pinned dependencies installed in a development checkout. The experiment leaves its disks for inspection.
 
 For an end-to-end run, unset SANDBOX_LAB_PROJECT and set LAB_PROJECT_PARENT to a writable, canonical test directory. Run node tests/acceptance.mjs. It creates a fresh Git project, binds a temporary connection counter on a private interface, tests guest policy before and after restart, checks active command protection and leaves only its test artifacts and logs. Repeat on both internal and external storage. Use synthetic data.
