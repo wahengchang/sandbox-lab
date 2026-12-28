@@ -57,7 +57,11 @@ async function main() {
     })
   }
   assert(db, 'No managed workspace')
-  if (op === 'recover') return recover(db, name, args[0])
+  if (op === 'recover') {
+    assert(args.length === 1 || (args.length === 2 && args[1] === '--repair-refcounts'),
+      'Use recover NAME ID [--repair-refcounts]')
+    return recover(db, name, args[0], args[1] === '--repair-refcounts')
+  }
   if (op === 'delete') return removeEnvironment(db, name, args[0])
   if (op === 'snapshot')
     return db.change((s) => {
